@@ -47,12 +47,12 @@ Push-Location $proj
 $fail = 0
 # core: plain Win32, no MFC
 $coreFlags = @('/nologo','/c','/MD','/GX','/GR','/O2','/W3','/DWIN32','/DNDEBUG','/DWIN32_LEAN_AND_MEAN')
-$core = @('core\json.cpp','core\textconv.cpp','core\mcp_log.cpp','core\mcp_core.cpp')
+$core = @('core\json.cpp','core\textconv.cpp','core\mcp_log.cpp','core\mcp_core.cpp','core\mcp_broker.cpp')
 foreach ($s in $core + @('test\selftest.cpp')) { $fail += Compile $s $coreFlags }
 if ($fail) { Pop-Location; Write-Host "Compile errors: $fail" -ForegroundColor Red; exit 1 }
-$coreObj = @('obj\json.obj','obj\textconv.obj','obj\mcp_log.obj','obj\mcp_core.obj')
+$coreObj = @('obj\json.obj','obj\textconv.obj','obj\mcp_log.obj','obj\mcp_core.obj','obj\mcp_broker.obj')
 
-Link (@('/nologo','/subsystem:console','/OUT:build\selftest.exe','obj\selftest.obj') + $coreObj + @('kernel32.lib','user32.lib','ws2_32.lib')) 'selftest.exe'
+Link (@('/nologo','/subsystem:console','/OUT:build\selftest.exe','obj\selftest.obj') + $coreObj + @('kernel32.lib','user32.lib','ws2_32.lib','wininet.lib')) 'selftest.exe'
 if ($SelfTest) { Pop-Location; Write-Host "BUILD OK (selftest)" -ForegroundColor Green; exit 0 }
 
 # component: MFC + 1C headers, flags mirror 1sqlite Release
@@ -68,7 +68,7 @@ $o = & "$common\MSDev98\Bin\RC.EXE" /i "$vc\Include" /i "$vc\MFC\Include" /i 'sr
 if ($LASTEXITCODE -ne 0) { $o | ForEach-Object { Write-Host $_ }; Pop-Location; Write-Host "RC failed." -ForegroundColor Red; exit 1 }
 
 # link cwd = project dir so the relative lib pragmas in StdAfx.cpp resolve
-$syslibs = @('kernel32.lib','user32.lib','gdi32.lib','advapi32.lib','ole32.lib','oleaut32.lib','uuid.lib','comctl32.lib','version.lib','ws2_32.lib')
+$syslibs = @('kernel32.lib','user32.lib','gdi32.lib','advapi32.lib','ole32.lib','oleaut32.lib','uuid.lib','comctl32.lib','version.lib','ws2_32.lib','wininet.lib')
 Link (@('/nologo','/DLL','/subsystem:windows','/IGNORE:4089',"/OUT:$dllOut",'obj\1cmcp.obj','obj\forms.obj','obj\ui.obj','obj\msgwin.obj','obj\notice.obj','obj\optpage.obj','obj\StdAfx.obj') + $coreObj + @('obj\1cmcp.res') + $syslibs) '1cmcp.dll'
 if ($Trace) { Pop-Location; Write-Host "TRACE BUILD OK -> $out\trace\1cmcp.dll (rebuild without -Trace before a release)" -ForegroundColor Yellow; exit 0 }
 # syntax help next to the DLL: regenerate 1cmcp.als (version from core\mcp_version.h) and copy it to build\

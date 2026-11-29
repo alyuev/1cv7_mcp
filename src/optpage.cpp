@@ -123,7 +123,7 @@ class CMcpOptPage : public IPropertyPage {
         McpTrace("Страница: GetPageInfo");
         if(!info) return E_POINTER;
         info->cb = sizeof(PROPPAGEINFO);
-        static const wchar_t title[] = L"MCP-\x0441\x0435\x0440\x0432\x0435\x0440";  // "MCP-сервер"
+        static const wchar_t title[] = L"MCP";
         info->pszTitle = (LPOLESTR)CoTaskMemAlloc(sizeof(title));
         if(info->pszTitle) memcpy(info->pszTitle, title, sizeof(title));
         info->size = DialogSize();
@@ -153,6 +153,18 @@ class CMcpOptPage : public IPropertyPage {
             SetFocus(GetDlgItem(m_hwnd, IDC_TOKEN));
             return E_FAIL;
         }
+        McpBrokerSettings b;
+        McpLoadBroker(b);
+        ReadBroker(b);
+        if(b.enabled && b.url.IsEmpty()) {
+            MessageBoxA(m_hwnd, "Настройки не сохранены: укажите адрес MCP-брокера.", "MCP", MB_OK | MB_ICONWARNING);
+            SetFocus(GetDlgItem(m_hwnd, IDC_B_URL));
+            return E_FAIL;
+        }
+        McpBrokerSettings oldB;
+        McpLoadBroker(oldB);
+        McpSaveBroker(b);
+        BOOL brokerChanged = b.enabled != oldB.enabled || b.url != oldB.url || b.name != oldB.name;
         McpSettings old;
         McpLoadSettings(old);  // what the running server was started with
         McpSaveSettings(s);
@@ -167,6 +179,8 @@ class CMcpOptPage : public IPropertyPage {
             McpTrace("Страница: перезапуск сервера: %s %s", ok ? "готово" : "ОШИБКА", (LPCSTR)err);
         }
         if(McpServerRunning() && !need && s.logFile != old.logFile) McpServerSetLogPath(McpLogPath(s), FALSE);
+        if(brokerChanged || need) m_brokerErr = McpBrokerApply();  // the broker answers through the server
+        FillBroker();
         UpdateStatus();
         McpTrace("Страница: Apply выполнен");
         return S_OK;
@@ -211,8 +225,32 @@ class CMcpOptPage : public IPropertyPage {
         SetDlgItemTextA(m_hwnd, IDC_INIPATH, "Файл настроек: " + McpSettingsPath());
         SetDlgItemTextA(m_hwnd, IDC_VERSION, "Сервер MCP для ИИ-агентов (1cmcp " MCP_VERSION ")");
         m_filling = FALSE;
+        FillBroker();
         m_dirty = FALSE;
         UpdateStatus();
+    }
+    void FillBroker() {
+        McpBrokerSettings b;
+        McpLoadBroker(b);
+        BOOL f = m_filling;
+        m_filling = TRUE;
+        CheckDlgButton(m_hwnd, IDC_B_ENABLED, b.enabled ? BST_CHECKED : BST_UNCHECKED);
+        SetDlgItemTextA(m_hwnd, IDC_B_URL, b.url);
+        SetDlgItemTextA(m_hwnd, IDC_B_NAME, b.name);
+        SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);
+        m_filling = f;
+    }
+    void ReadBroker(McpBrokerSettings& b) {
+        char buf[512];
+        b.enabled = IsDlgButtonChecked(m_hwnd, IDC_B_ENABLED) == BST_CHECKED;
+        GetDlgItemTextA(m_hwnd, IDC_B_URL, buf, sizeof(buf));
+        b.url = buf;
+        b.url.TrimLeft();
+        b.url.TrimRight();
+        GetDlgItemTextA(m_hwnd, IDC_B_NAME, buf, sizeof(buf));
+        b.name = buf;
+        b.name.TrimLeft();
+        b.name.TrimRight();
     }
     void Read(McpSettings& s) {
         char buf[512];
@@ -258,6 +296,19 @@ class CMcpOptPage : public IPropertyPage {
         } else
             st = "Сервер остановлен.";
         if(!m_lastErr.IsEmpty()) st += "\r\nОшибка: " + m_lastErr;
+        {
+            McpBrokerSettings b;
+            McpLoadBroker(b);
+            if(b.enabled || McpBrokerCalls() > 0) {
+                CString n;
+                n.Format(" (запросов: %ld)", McpBrokerCalls());
+                st += "\r\nБрокер: " + McpBrokerStatus() + n;
+                if(!m_brokerErr.IsEmpty()) st += " - " + m_brokerErr;
+            }
+            char cur[64];
+            GetDlgItemTextA(m_hwnd, IDC_B_CODE, cur, sizeof(cur));
+            if(b.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);  // appears after the first connection
+        }
         char old[1024];
         GetDlgItemTextA(m_hwnd, IDC_STATUS, old, sizeof(old));
         if(st != old) SetDlgItemTextA(m_hwnd, IDC_STATUS, st);  // no flicker every second
@@ -314,7 +365,26 @@ class CMcpOptPage : public IPropertyPage {
                 if(code == BN_CLICKED) SetDirty();
                 break;
             case IDC_LOGFILE:
+            case IDC_B_URL:
+            case IDC_B_NAME:
                 if(code == EN_CHANGE) SetDirty();
+                break;
+            case IDC_B_ENABLED:
+                if(code == BN_CLICKED) SetDirty();
+                break;
+            case IDC_B_NEWKEY:
+                if(MessageBoxA(m_hwnd,
+                               "Создать новый ключ базы? Брокер увидит её как новую заявку, "
+                               "администратору нужно будет подтвердить её снова.",
+                               "MCP", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                    McpBrokerSettings b;
+                    McpLoadBroker(b);
+                    McpBrokerNewKey(b);
+                    McpSaveBroker(b);
+                    m_brokerErr = McpBrokerApply();
+                    FillBroker();
+                    UpdateStatus();
+                }
                 break;
             case IDC_LOGBROWSE: {
                 char cur[512];
@@ -398,6 +468,7 @@ class CMcpOptPage : public IPropertyPage {
     BOOL m_dirty;
     BOOL m_filling;
     CString m_lastErr;
+    CString m_brokerErr;
 };
 
 static CMcpOptPage g_page;

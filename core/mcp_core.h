@@ -31,6 +31,8 @@ class McpHost {
 
 // empty string = token is acceptable, otherwise the reason (English)
 std::string McpCheckToken(const std::string& token);
+// tools that act in 1C and must carry "say" (what the action is for, shown to the user)
+bool McpSayRequired(const std::string& name);
 
 struct McpConfig {
     std::string bindAddr;   // default 127.0.0.1

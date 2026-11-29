@@ -129,7 +129,7 @@ std::string McpDescribeCall(const std::string& tool, const JVal& a, const std::s
         std::string code = Str(a, "code");
         char n[32];
         sprintf(n, "%u", Utf8Len(code));
-        d = L(lang, "Выполняет код 1С", "Runs 1C code", "Изпълнява код на 1С");
+        d = L(lang, "Выполняет код", "Runs code", "Изпълнява код");
         if(!Str(a, "form").empty())
             d += L(lang, " в контексте формы ", " in the context of form ", " в контекста на формата ") +
                  FormName(lang, a);

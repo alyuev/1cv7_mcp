@@ -45,6 +45,22 @@ CString McpTokenProblem(const CString& token);  // empty = ok, else reason
 void McpTrace(const char* fmt, ...);
 long McpTraceExc(const char* where, void* exceptionPointers);  // logs an SEH exception, returns EXCEPTION_EXECUTE_HANDLER
 
+// MCP broker: outgoing connection of this base to the broker server ([Broker] in 1cmcp.ini)
+struct McpBrokerSettings {
+    BOOL enabled;
+    CString url;   // https://broker
+    CString name;  // wanted base name on the broker
+    CString key;   // agent key (secret), generated
+    CString code;  // pairing code, generated with the key
+};
+void McpLoadBroker(McpBrokerSettings& b);
+BOOL McpSaveBroker(const McpBrokerSettings& b);
+void McpBrokerNewKey(McpBrokerSettings& b);  // new key + pairing code (the base registers again)
+CString McpBrokerApply();                     // (re)connect per saved settings; "" or error
+void McpBrokerStop();
+CString McpBrokerStatus();
+long McpBrokerCalls();
+
 // implemented in optpage.cpp
 void McpRegisterOptionsPage();
 void McpUnregisterOptionsPage();

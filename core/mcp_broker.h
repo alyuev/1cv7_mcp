@@ -1,0 +1,68 @@
+// mcp_broker.h - outgoing connection of the component to an MCP broker (1cmcp-broker).
+// The component connects OUT (HTTPS/HTTP via WinINet), registers with its agent key, long-polls
+// for MCP requests of broker users, runs them through McpServer::HandleRpc and posts the answers.
+// No listening sockets are opened for this. No MFC and no 1C here. Strings are UTF-8.
+#ifndef MCP_BROKER_H
+#define MCP_BROKER_H
+
+#include <windows.h>
+#include <string>
+
+class McpServer;
+
+struct McpBrokerConfig {
+    std::string url;       // https://broker-host[:port]  (no path)
+    std::string key;       // agent key: secret of this base, >= 24 chars
+    std::string code;      // pairing code shown to the admin of the broker
+    std::string name;      // wanted base name on the broker (latin, digits, - _)
+    std::string title;     // human name of the base
+    std::string computer;
+    std::string info;      // free text: folder, configuration
+    std::string version;
+};
+
+enum McpBrokerState {
+    MCPB_OFF = 0,      // not started
+    MCPB_CONNECTING,   // no answer from the broker yet / connection error, retrying
+    MCPB_PENDING,      // registered, waiting for the admin's approval
+    MCPB_ONLINE,       // approved, polling
+    MCPB_BLOCKED       // blocked or rejected by the admin
+};
+
+class McpBroker {
+  public:
+    McpBroker();
+    ~McpBroker();
+    bool Start(const McpBrokerConfig& cfg, McpServer* server);
+    void Stop();
+    bool IsRunning() const { return m_thread != NULL; }
+    McpBrokerState State() const { return (McpBrokerState)m_state; }
+    std::string StateText();  // UTF-8, Russian, for the options page
+    std::string BaseName();   // the name the broker gave the base
+    long Calls() const { return m_calls; }
+
+  private:
+    static unsigned __stdcall Thread(void* p);
+    static unsigned __stdcall CallThread(void* p);
+    void Run();
+    // one HTTP request; returns HTTP status (0 = network error, text in err)
+    int Http(const char* verb, const std::string& path, const std::string& body, std::string& resp, std::string& err,
+             DWORD timeoutMs);
+    void SetError(const std::string& e);
+
+    McpBrokerConfig m_cfg;
+    McpServer* m_server;
+    HANDLE m_thread;
+    HANDLE m_stop;  // event
+    LONG m_state;
+    LONG m_calls;
+    void* m_inet;   // HINTERNET
+    CRITICAL_SECTION m_cs;
+    std::string m_err, m_name;
+    // parsed url
+    std::string m_host;
+    int m_port;
+    bool m_https;
+};
+
+#endif

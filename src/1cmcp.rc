@@ -37,7 +37,7 @@ END
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 #pragma code_page(1251)
 
-IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 309
+IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 371
 STYLE DS_CONTROL | DS_3DLOOK | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -69,11 +69,20 @@ BEGIN
     PUSHBUTTON      "...",IDC_LOGBROWSE,234,158,16,14
     LTEXT           "Файл журнала вызовов (пользователь, сеанс, параметры). Пусто - SYSLOG\\1cmcp.log базы; можно папку.",
                     -1,10,174,240,16
-    GROUPBOX        "Состояние",-1,4,195,254,76
-    LTEXT           "",IDC_STATUS,10,206,240,40
-    PUSHBUTTON      "Запустить",IDC_STARTSTOP,10,251,62,14
-    PUSHBUTTON      "Копировать команду для Claude Code",IDC_COPYCMD,78,251,136,14
-    LTEXT           "",IDC_INIPATH,6,275,252,30
+    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,195,254,58
+    CONTROL         "Подключаться к MCP-брокеру",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,207,240,10
+    LTEXT           "Адрес:",-1,10,222,30,8
+    EDITTEXT        IDC_B_URL,44,220,206,12,ES_AUTOHSCROLL
+    LTEXT           "Имя базы:",-1,10,238,36,8
+    EDITTEXT        IDC_B_NAME,48,236,70,12,ES_AUTOHSCROLL
+    LTEXT           "Код:",-1,124,238,18,8
+    LTEXT           "",IDC_B_CODE,144,238,52,8
+    PUSHBUTTON      "Новый ключ",IDC_B_NEWKEY,200,235,50,14
+    GROUPBOX        "Состояние",-1,4,257,254,76
+    LTEXT           "",IDC_STATUS,10,268,240,40
+    PUSHBUTTON      "Запустить",IDC_STARTSTOP,10,313,62,14
+    PUSHBUTTON      "Копировать команду для Claude Code",IDC_COPYCMD,78,313,136,14
+    LTEXT           "",IDC_INIPATH,6,337,252,30
 END
 
 // code of the MCP tool "metadata" (1C 7.7 module text, CP1251)

@@ -14,6 +14,7 @@
 #include "msgwin.h"
 #include "notice.h"
 #include "mcp_log.h"
+#include "mcp_broker.h"
 
 #ifndef HWND_MESSAGE
 #define HWND_MESSAGE ((HWND)-3)
@@ -246,7 +247,7 @@ class CMcpHost : public McpHost {
     // what the code is for the agent gives in say (the tool description asks for it)
     static std::string CodeAction(const std::string&) {
         std::string l = McpLangNow();
-        return l == "en" ? std::string("Runs 1C code") : Cp1251ToUtf8(l == "bg" ? "Изпълнява код 1С" : "Выполняет код 1С");
+        return l == "en" ? std::string("Runs code") : Cp1251ToUtf8(l == "bg" ? "Изпълнява код" : "Выполняет код");
     }
 
     // badge busy + banner with the action for the time of a tool (acting tools only; the agent's say wins)
@@ -1165,6 +1166,99 @@ CString McpTokenProblem(const CString& token) {
     return s;
 }
 
+// ---------------------------------------------------------------- MCP broker (outgoing connection)
+static McpBroker* g_broker = NULL;  // never deleted: its threads may outlive the 1C object
+
+static CString PairCode() {
+    typedef BOOLEAN(WINAPI * PGenRandom)(PVOID, ULONG);
+    PGenRandom gen = (PGenRandom)GetProcAddress(LoadLibraryA("advapi32.dll"), "SystemFunction036");
+    static const char abc[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    BYTE b[6] = {0};
+    if(gen) gen(b, sizeof(b));
+    CString s;
+    for(int i = 0; i < 6; i++) {
+        if(i == 3) s += '-';
+        s += abc[b[i] % 32];
+    }
+    return s;
+}
+
+static CString DefaultBrokerName() {
+    // the infobase folder name, latin letters/digits only (same rule as the MCP server name)
+    CString n = McpServerName();
+    if(n.Left(3) == "1c-") n = n.Mid(3);
+    return n;
+}
+
+void McpLoadBroker(McpBrokerSettings& b) {
+    CString p = McpSettingsPath();
+    char buf[512];
+    b.enabled = GetPrivateProfileIntA("Broker", "Enabled", 0, p) != 0;
+    GetPrivateProfileStringA("Broker", "Url", "", buf, sizeof(buf), p);
+    b.url = buf;
+    GetPrivateProfileStringA("Broker", "Name", "", buf, sizeof(buf), p);
+    b.name = buf;
+    if(b.name.IsEmpty()) b.name = DefaultBrokerName();
+    GetPrivateProfileStringA("Broker", "Key", "", buf, sizeof(buf), p);
+    b.key = buf;
+    GetPrivateProfileStringA("Broker", "Code", "", buf, sizeof(buf), p);
+    b.code = buf;
+}
+
+BOOL McpSaveBroker(const McpBrokerSettings& b) {
+    CString p = McpSettingsPath();
+    if(p.IsEmpty()) return FALSE;
+    return WritePrivateProfileStringA("Broker", "Enabled", b.enabled ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Broker", "Url", b.url, p) &&
+           WritePrivateProfileStringA("Broker", "Name", b.name, p) &&
+           WritePrivateProfileStringA("Broker", "Key", b.key.IsEmpty() ? NULL : (LPCSTR)b.key, p) &&
+           WritePrivateProfileStringA("Broker", "Code", b.code.IsEmpty() ? NULL : (LPCSTR)b.code, p);
+}
+
+void McpBrokerNewKey(McpBrokerSettings& b) {
+    b.key = RandomToken();
+    b.code = PairCode();
+}
+
+// (Re)connect to the broker according to the saved settings. Main thread.
+CString McpBrokerApply() {
+    if(g_broker) g_broker->Stop();
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    if(!b.enabled || b.url.IsEmpty()) return CString();
+    if(b.key.GetLength() < 24 || b.code.IsEmpty()) {
+        McpBrokerNewKey(b);
+        McpSaveBroker(b);
+    }
+    if(!McpServerRunning()) return "MCP-сервер не запущен: брокеру нечем отвечать";
+    McpBrokerConfig c;
+    c.url = (LPCSTR)b.url;
+    c.key = (LPCSTR)b.key;
+    c.code = (LPCSTR)b.code;
+    c.name = (LPCSTR)b.name;
+    c.title = Cp1251ToUtf8((LPCSTR)EvalString("Метаданные.Синоним"));
+    char cn[MAX_COMPUTERNAME_LENGTH + 2] = "";
+    DWORD cl = sizeof(cn);
+    GetComputerNameA(cn, &cl);
+    c.computer = Cp1251ToUtf8(cn);
+    c.info = Cp1251ToUtf8((LPCSTR)("Каталог ИБ: " + BaseDir() + "; пользователь: " + EvalString("ИмяПользователя()")));
+    c.version = MCP_VERSION;
+    if(!g_broker) g_broker = new McpBroker();
+    if(!g_broker->Start(c, g_server)) return "не удалось запустить подключение к брокеру (адрес?)";
+    return CString();
+}
+
+void McpBrokerStop() {
+    if(g_broker) g_broker->Stop();
+}
+
+CString McpBrokerStatus() {
+    if(!g_broker || !g_broker->IsRunning()) return "Отключено";
+    return Utf8ToCp1251(g_broker->StateText()).c_str();
+}
+
+long McpBrokerCalls() { return g_broker ? g_broker->Calls() : 0; }
+
 // Runs once in the 1C main thread right after the DLL is loaded (posted from DllMain):
 // adds the options page, creates the user's 1cmcp.ini with a fresh token, starts the server if asked.
 static UINT g_initTimer = 0;
@@ -1188,6 +1282,8 @@ static VOID CALLBACK InitTimerProc(HWND, UINT, UINT, DWORD) {
         if(!McpServerStart(s, err) && pBkEndUI)
             pBkEndUI->DoMessageLine("1cmcp: сервер не запущен: " + err, mmExclamation);
     }
+    CString berr = McpBrokerApply();
+    if(!berr.IsEmpty() && pBkEndUI) pBkEndUI->DoMessageLine("1cmcp: брокер: " + berr, mmExclamation);
 }
 
 // ---------------------------------------------------------------- 1C object
@@ -1299,6 +1395,16 @@ class CMcpServerObj : public CContextImpl<CMcpServerObj> {
             return TRUE;
         }
         return FALSE;
+    }
+    // СостояниеБрокера() - text of the connection to the MCP broker
+    BL_FUNC(BrokerState, "СостояниеБрокера", 0) {
+        setStr(retVal, McpBrokerStatus());
+        return TRUE;
+    }
+    // ПодключитьБрокер() - reconnect according to the saved settings; "" or the error text
+    BL_FUNC(BrokerApply, "ПодключитьБрокер", 0) {
+        setStr(retVal, McpBrokerApply());
+        return TRUE;
     }
     BL_FUNC(Version, "Версия", 0) {
         setStr(retVal, MCP_VERSION);
