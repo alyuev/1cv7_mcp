@@ -853,6 +853,7 @@ JVal McpServer::ToolsList() {
         p = JVal::object();
         p.set("expression", Prop("string", "1C 7.7 expression, e.g. ТекущаяДата()."));
         AddWaitProps(p);
+        p.set("say", Prop("string", "What the expression is for, in a few words (shown to the user instead of it)."));
         list.push(Tool("eval", "Вычислить выражение",
                        "Evaluates a 1C 7.7 expression in the global module; returns value and type.",
                        p, "expression", false));
@@ -862,7 +863,9 @@ JVal McpServer::ToolsList() {
         p.set("form", Prop("string", "Run inside this open form's module context (form attributes and Форма.<id> by "
                                      "name; the word Контекст does not work). Form: number, hwnd or title part."));
         AddWaitProps(p);
-        AddSay(p);
+        p.set("say", Prop("string", "What the code does, in a few words, in the language of the notes (e.g. 'Moving "
+                                    "the billing entries into the history'). Shown to the user in the banner instead of "
+                                    "the code; always pass it."));
         list.push(Tool("run_code", "Выполнить код 1С",
                        "Compiles and runs 1C 7.7 module code. Returns Результат, errors, and messages printed by the "
                        "code (Сообщить). A modal window gives task_id + buttons: dialog_button, then get_task. "

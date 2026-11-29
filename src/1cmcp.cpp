@@ -242,6 +242,13 @@ class CMcpHost : public McpHost {
         g_mcpHighlight = saved;
     }
 
+    // banner text for code without say: not the code itself (it does not fit and says little) - just "Runs 1C code";
+    // what the code is for the agent gives in say (the tool description asks for it)
+    static std::string CodeAction(const std::string&) {
+        std::string l = McpLangNow();
+        return l == "en" ? std::string("Runs 1C code") : Cp1251ToUtf8(l == "bg" ? "Изпълнява код 1С" : "Выполняет код 1С");
+    }
+
     // badge busy + banner with the action for the time of a tool (acting tools only; the agent's say wins)
     struct NoticeScope {
         NoticeScope(const std::string& tool, const JVal& args) {
@@ -251,7 +258,12 @@ class CMcpHost : public McpHost {
             for(int i = 0; acting[i]; i++)
                 if(tool == acting[i]) {
                     std::string say = args.get("say").asStr();
-                    action = say.empty() ? McpDescribeCall(tool, args, McpLangNow()) : say;
+                    if(!say.empty())
+                        action = say;
+                    else if(tool == "run_code" || tool == "eval")
+                        action = CodeAction(args.get(tool == "eval" ? "expression" : "code").asStr());
+                    else
+                        action = McpDescribeCall(tool, args, McpLangNow());
                     break;
                 }
             McpNoticeBegin(action, McpLangNow() == "en" ? "AI" : Cp1251ToUtf8("ИИ"));
