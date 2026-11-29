@@ -556,11 +556,8 @@ class CMcpOptPage : public IPropertyPage {
     BOOL m_dirty;
     BOOL m_filling;
     CString m_lastErr;
-<<<<<<< HEAD
     CString m_brokerErr;
-=======
     BOOL m_noticeDemo, m_exitDemo;
->>>>>>> main
 };
 
 static CMcpOptPage g_page;
