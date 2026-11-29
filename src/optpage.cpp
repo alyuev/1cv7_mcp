@@ -7,10 +7,17 @@
 #include "mcp_page.h"
 #include "resource.h"
 #include "mcp_version.h"
+#include "mcp_log.h"
+#include "notice.h"
+#include "forms.h"
+#include "msgwin.h"
+#include "textconv.h"
 
 // {6E1C3A1D-9B7F-4C1E-A6B2-1C0D0E0F4D50}
 static const GUID GUID_McpPage = {0x6e1c3a1d, 0x9b7f, 0x4c1e, {0xa6, 0xb2, 0x1c, 0x0d, 0x0e, 0x0f, 0x4d, 0x50}};
 #define STATUS_TIMER 1
+#define DEMO_NOTICE_TIMER 2  // ends the badge/banner example
+#define DEMO_EXIT_TIMER 3    // shows the exit card example after the click has been handled
 
 static void CopyToClipboard(HWND owner, const CString& text) {
     if(!OpenClipboard(owner)) return;
@@ -26,7 +33,8 @@ static void CopyToClipboard(HWND owner, const CString& text) {
 
 class CMcpOptPage : public IPropertyPage {
   public:
-    CMcpOptPage() : m_ref(1), m_site(NULL), m_hwnd(NULL), m_dirty(FALSE), m_filling(FALSE) {}
+    CMcpOptPage()
+        : m_ref(1), m_site(NULL), m_hwnd(NULL), m_dirty(FALSE), m_filling(FALSE), m_noticeDemo(FALSE), m_exitDemo(FALSE) {}
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppv) {
@@ -114,8 +122,12 @@ class CMcpOptPage : public IPropertyPage {
         m_hwnd = NULL;
         if(w && IsWindow(w)) {
             KillTimer(w, STATUS_TIMER);
+            KillTimer(w, DEMO_NOTICE_TIMER);
+            KillTimer(w, DEMO_EXIT_TIMER);
             DestroyWindow(w);
         }
+        EndNoticeDemo();
+        if(m_dirty) RevertPreview();  // Отмена: the flags shown as examples go back to the saved settings
         McpTrace("Страница: Deactivate выполнен");
         return S_OK;
     }
@@ -306,12 +318,17 @@ class CMcpOptPage : public IPropertyPage {
                 break;
             case IDC_ALLOWCODE:
             case IDC_AUTOSTART:
+                if(code == BN_CLICKED) SetDirty();
+                break;
             case IDC_HIGHLIGHT:
             case IDC_ACTIONWIN:
             case IDC_BADGE:
             case IDC_BANNER:
             case IDC_CONFIRMEXIT:
-                if(code == BN_CLICKED) SetDirty();
+                if(code == BN_CLICKED) {
+                    SetDirty();
+                    Preview(id, IsDlgButtonChecked(m_hwnd, id) == BST_CHECKED);
+                }
                 break;
             case IDC_LOGFILE:
                 if(code == EN_CHANGE) SetDirty();
@@ -367,6 +384,69 @@ class CMcpOptPage : public IPropertyPage {
                 break;
         }
     }
+    // ---- live preview of the display settings: the user sees at once what a flag does.
+    // The global flags follow the checkbox while the page is open; Отмена (Deactivate while dirty) restores them.
+    void Preview(int id, BOOL on) {
+        switch(id) {
+            case IDC_ACTIONWIN:
+                McpApplyActionWindow(on);
+                if(on)
+                    McpMsgWrite("Пример: в этом окне видно, что делает ИИ-агент (вызовы и их результат)", MCP_REP_INFO);
+                break;
+            case IDC_HIGHLIGHT: {
+                g_mcpHighlight = on != 0;
+                if(!on) break;
+                HWND target = GetDlgItem(m_hwnd, IDC_HIGHLIGHT);
+                McpSay(Cp1251ToUtf8("Пример подсветки: так ИИ показывает элемент, с которым работает"));
+                McpFlash(target, MCP_HL_ACTION, 3500);
+                break;
+            }
+            case IDC_BADGE:
+            case IDC_BANNER:
+                g_mcpBadge = IsDlgButtonChecked(m_hwnd, IDC_BADGE) == BST_CHECKED;
+                g_mcpBanner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
+                if(!on) break;
+                EndNoticeDemo();
+                McpNoticeBegin(Cp1251ToUtf8(id == IDC_BANNER ? "Пример: здесь будет текущее действие ИИ"
+                                                             : "Пример значка: агент на связи и работает"),
+                               Cp1251ToUtf8("ИИ"));
+                m_noticeDemo = TRUE;
+                SetTimer(m_hwnd, DEMO_NOTICE_TIMER, 3500, NULL);
+                break;
+            case IDC_CONFIRMEXIT:
+                g_mcpConfirmExit = on != 0;
+                if(on) SetTimer(m_hwnd, DEMO_EXIT_TIMER, 50, NULL);  // not inside the click: the card has its own loop
+                break;
+        }
+    }
+    void EndNoticeDemo() {
+        if(!m_noticeDemo) return;
+        m_noticeDemo = FALSE;
+        McpNoticeEnd();
+    }
+    void ExitCardDemo() {
+        if(m_exitDemo) return;
+        m_exitDemo = TRUE;
+        McpExitTexts t;
+        t.title = Cp1251ToUtf8("Пример: агент закрывает программу через MCP");
+        t.note = Cp1251ToUtf8("Так выглядит предупреждение перед закрытием. Сейчас программа не закроется.");
+        t.countFmt = Cp1251ToUtf8("Закрытие через %d с…");
+        t.closing = Cp1251ToUtf8("Пример окончен");
+        t.cancel = Cp1251ToUtf8("Отмена");
+        McpNoticeConfirmExit(t);  // the result is ignored: nothing is closed
+        McpNoticeExitDone();
+        m_exitDemo = FALSE;
+    }
+    void RevertPreview() {
+        McpSettings s;
+        McpLoadSettings(s);
+        g_mcpHighlight = s.highlight != 0;
+        g_mcpBadge = s.badge != 0;
+        g_mcpBanner = s.banner != 0;
+        g_mcpConfirmExit = s.confirmExit != 0;
+        if(!McpActionWindowVisible() != !s.actionWindow) McpApplyActionWindow(s.actionWindow);
+    }
+
     static BOOL CALLBACK DlgProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         __try { return DlgProcImpl(h, msg, wp, lp); }
         __except(McpTraceExc("DlgProc", GetExceptionInformation())) { return FALSE; }
@@ -387,6 +467,14 @@ class CMcpOptPage : public IPropertyPage {
                 return TRUE;
             case WM_TIMER:
                 if(self && wp == STATUS_TIMER) self->UpdateStatus();
+                if(self && wp == DEMO_NOTICE_TIMER) {
+                    KillTimer(h, DEMO_NOTICE_TIMER);
+                    self->EndNoticeDemo();
+                }
+                if(self && wp == DEMO_EXIT_TIMER) {
+                    KillTimer(h, DEMO_EXIT_TIMER);
+                    self->ExitCardDemo();
+                }
                 return TRUE;
         }
         return FALSE;
@@ -398,6 +486,7 @@ class CMcpOptPage : public IPropertyPage {
     BOOL m_dirty;
     BOOL m_filling;
     CString m_lastErr;
+    BOOL m_noticeDemo, m_exitDemo;
 };
 
 static CMcpOptPage g_page;
