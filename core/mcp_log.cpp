@@ -208,8 +208,13 @@ std::string McpDescribeCall(const std::string& tool, const JVal& a, const std::s
     } else {
         d = L(lang, "Вызывает инструмент ", "Calls the tool ", "Извиква инструмента ") + tool;
     }
-    if(!Str(a, "say").empty() && tool != "caption")
-        d += " - " + McpWord("say", lang) + ": " + Q(lang, McpShort(Str(a, "say"), 120));
+    // the agent's own words first, as a plain sentence, then what the call technically does:
+    // "Открываю справочник тарификаций кодов. Выполняет код 1С (61 симв.): ..."
+    if(!Str(a, "say").empty() && tool != "caption") {
+        std::string s = McpShort(Str(a, "say"), 120);
+        while(!s.empty() && (s[s.size() - 1] == ' ' || s[s.size() - 1] == '.')) s.erase(s.size() - 1);
+        if(!s.empty()) d = s + ". " + d;
+    }
     return d;
 }
 
