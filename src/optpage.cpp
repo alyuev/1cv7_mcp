@@ -500,7 +500,7 @@ class CMcpOptPage : public IPropertyPage {
         McpExitTexts t;
         t.title = Cp1251ToUtf8("Пример: агент закрывает программу через MCP");
         t.note = Cp1251ToUtf8("Так выглядит предупреждение перед закрытием. Сейчас программа не закроется.");
-        t.countFmt = Cp1251ToUtf8("Закрытие через %d с…");
+        t.countFmt = Cp1251ToUtf8("Закрытие через %d с");
         t.closing = Cp1251ToUtf8("Пример окончен");
         t.cancel = Cp1251ToUtf8("Отмена");
         McpNoticeConfirmExit(t);  // the result is ignored: nothing is closed
