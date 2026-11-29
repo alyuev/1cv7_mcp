@@ -278,19 +278,19 @@ class CMcpHost : public McpHost {
         if(l == "en") {
             t.title = "The agent closes the program via MCP";
             t.note = say.empty() ? "This is not a crash." : say;
-            t.countFmt = "Closing in %d s...";
+            t.countFmt = "Closing in %d s";
             t.closing = "Closing...";
             t.cancel = "Cancel";
         } else if(l == "bg") {
             t.title = Cp1251ToUtf8("Агентът затваря програмата през MCP");
             t.note = say.empty() ? Cp1251ToUtf8("Това не е срив.") : say;
-            t.countFmt = Cp1251ToUtf8("Затваряне след %d с…");
+            t.countFmt = Cp1251ToUtf8("Затваряне след %d с");
             t.closing = Cp1251ToUtf8("Затваря се…");
             t.cancel = Cp1251ToUtf8("Отказ");
         } else {
             t.title = Cp1251ToUtf8("Агент закрывает программу через MCP");
             t.note = say.empty() ? Cp1251ToUtf8("Это не сбой.") : say;
-            t.countFmt = Cp1251ToUtf8("Закрытие через %d с…");
+            t.countFmt = Cp1251ToUtf8("Закрытие через %d с");
             t.closing = Cp1251ToUtf8("Закрывается…");
             t.cancel = Cp1251ToUtf8("Отмена");
         }
