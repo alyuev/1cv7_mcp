@@ -246,7 +246,7 @@ class CMcpHost : public McpHost {
     // what the code is for the agent gives in say (the tool description asks for it)
     static std::string CodeAction(const std::string&) {
         std::string l = McpLangNow();
-        return l == "en" ? std::string("Runs 1C code") : Cp1251ToUtf8(l == "bg" ? "Изпълнява код 1С" : "Выполняет код 1С");
+        return l == "en" ? std::string("Runs code") : Cp1251ToUtf8(l == "bg" ? "Изпълнява код" : "Выполняет код");
     }
 
     // badge busy + banner with the action for the time of a tool (acting tools only; the agent's say wins)

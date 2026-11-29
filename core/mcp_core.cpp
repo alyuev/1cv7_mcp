@@ -773,6 +773,12 @@ JVal McpServer::Dispatch(const JVal& msg, const McpReqCtx& ctx, std::string* new
     return r;
 }
 
+// tools that act in 1C: the agent must say what the action is for (shown to the user)
+bool McpSayRequired(const std::string& name) {
+    return name == "eval" || name == "run_code" || name == "press_button" || name == "system_command" ||
+           name == "call_form_procedure" || name == "set_value" || name == "open_object" || name == "close_form";
+}
+
 // ---------------- tool catalogue ----------------
 static JVal Prop(const char* type, const char* descr) {
     JVal p = JVal::object();
@@ -790,9 +796,16 @@ static JVal Tool(const char* name, const char* title, const char* descr, const J
     JVal schema = JVal::object();
     schema.set("type", JVal::string("object"));
     schema.set("properties", props.isObj() ? props : JVal::object());
-    if(required) {
+    if(required) {  // one name or several separated by commas
         JVal req = JVal::array();
-        req.push(JVal::string(required));
+        std::string r = required;
+        size_t pos = 0;
+        while(pos <= r.size()) {
+            size_t c = r.find(',', pos);
+            if(c == std::string::npos) c = r.size();
+            if(c > pos) req.push(JVal::string(r.substr(pos, c - pos)));
+            pos = c + 1;
+        }
         schema.set("required", req);
     }
     t.set("inputSchema", schema);
@@ -856,7 +869,7 @@ JVal McpServer::ToolsList() {
         p.set("say", Prop("string", "What the expression is for, in a few words (shown to the user instead of it)."));
         list.push(Tool("eval", "Вычислить выражение",
                        "Evaluates a 1C 7.7 expression in the global module; returns value and type.",
-                       p, "expression", false));
+                       p, "expression,say", false));
 
         p = JVal::object();
         p.set("code", Prop("string", "1C 7.7 code; procedures/functions allowed. Assign the answer to Результат."));
@@ -872,7 +885,7 @@ JVal McpServer::ToolsList() {
                        "Code that ends the session (ЗавершитьРаботуСистемы) first shows a card in the middle of 1C: the "
                        "agent closes the program, 5 s countdown and Cancel (setting ConfirmExit); when the user cancels, "
                        "the code does not run and the tool returns an error.",
-                       p, "code", false));
+                       p, "code,say", false));
 
         p = JVal::object();
         p.set("form", Prop("string", kFormDoc));
@@ -882,7 +895,7 @@ JVal McpServer::ToolsList() {
         list.push(Tool("press_button", "Нажать кнопку формы",
                        "Presses a form button/checkbox like a mouse click (runs its formula). Skips hidden/disabled. "
                        "Returns new messages and form_closed.",
-                       p, "button", false));
+                       p, "button,say", false));
 
         p = JVal::object();
         p.set("form", Prop("string", kFormDoc));
@@ -895,7 +908,7 @@ JVal McpServer::ToolsList() {
         list.push(Tool("call_form_procedure", "Вызвать процедуру формы",
                        "Calls a procedure/function of an open form's module by name, also non-exported ones. "
                        "Returns the result and new messages.",
-                       p, "name", false));
+                       p, "name,say", false));
 
         p = JVal::object();
         p.set("form", Prop("string", kFormDoc));
@@ -907,7 +920,7 @@ JVal McpServer::ToolsList() {
         list.push(Tool("set_value", "Записать значение в реквизит формы",
                        "Assigns a form attribute (like module code, field formula not run) and highlights the field. "
                        "Returns the previous value (old).",
-                       p, "field", false));
+                       p, "field,say", false));
 
         p = JVal::object();
         p.set("id", Prop("string", "Object ID: O/<kind>/<code> document, B/<kind>/<code> catalog item, "
@@ -918,7 +931,7 @@ JVal McpServer::ToolsList() {
         list.push(Tool("open_object", "Открыть объект по ИД",
                        "Finds a document/catalog item by short ID and opens its form. Returns type and presentation. "
                        "O/.../... or B/.../... in the user's text is such an ID.",
-                       p, "id", false));
+                       p, "id,say", false));
 
         p = JVal::object();
         p.set("form", Prop("string", kFormDoc));
@@ -927,7 +940,7 @@ JVal McpServer::ToolsList() {
         list.push(Tool("close_form", "Закрыть форму",
                        "Closes an open form/table/text window like the X button (1C may ask about saving: "
                        "then dialog_button). Returns closed.",
-                       p, NULL, false));
+                       p, "say", false));
 
         p = JVal::object();
         p.set("code", Prop("number", "WM_COMMAND code, e.g. 57603 Сохранить, 32880 Движения, 57600 Новый."));
@@ -936,7 +949,7 @@ JVal McpServer::ToolsList() {
         list.push(Tool("system_command", "Команда меню 1С",
                        "Runs a 1C menu/toolbar command for the active window. Codes: docs/system_commands.md "
                        "(or ui_find). May open a window: check forms, status.",
-                       p, "code", false));
+                       p, "code,say", false));
     }
 
     p = JVal::object();
@@ -1066,7 +1079,12 @@ JVal McpServer::CallTool(const std::string& name, const JVal& args, bool& isErro
     else if(name == "read_log") text = ToolReadLog(args, isError);
     else if(name == "get_task") text = ToolGetTask(args, isError, pending);
     else if(name == "dialog_button") text = ToolDialogButton(args, isError);
-    else if(name == "eval" || name == "run_code") {
+    else if(McpSayRequired(name) && args.get("say").asStr().find_first_not_of(" \t\r\n") == std::string::npos) {
+        // the user sees what the agent does only through say: actions without it are refused
+        isError = true;
+        text = "Parameter 'say' is required for " + name + ": describe the action for the user in a few words, in the "
+               "language of the on-screen notes (e.g. 'Checking the stock of goods'). Call the tool again with say.";
+    } else if(name == "eval" || name == "run_code") {
         if(!m_cfg.allowCode) { isError = true; text = "выполнение кода запрещено в настройках компоненты"; }
         else text = Run1C(name, args, isError, pending);
     } else if(name == "press_button" || name == "system_command" || name == "call_form_procedure" ||

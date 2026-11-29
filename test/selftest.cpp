@@ -137,12 +137,16 @@ static unsigned __stdcall Client(void*) {
           "status", ToolText(r));
 
     r = Call("eval", "{\"expression\":\"ТекущаяДата()\"}");
+    Check(r.find("\"isError\":true") != std::string::npos && ToolText(r).find("'say' is required") != std::string::npos,
+          "an acting tool without say is refused", ToolText(r));
+
+    r = Call("eval", "{\"expression\":\"ТекущаяДата()\",\"say\":\"Узнаю текущую дату\"}");
     Check(ToolText(r) == "value:ТекущаяДата()", "eval via main thread (utf-8)", ToolText(r));
 
-    r = Call("run_code", "{\"code\":\"FAIL\"}");
+    r = Call("run_code", "{\"code\":\"FAIL\",\"say\":\"Проверяю ошибку\"}");
     Check(r.find("\"isError\":true") != std::string::npos && ToolText(r) == "runtime error", "run_code error");
 
-    r = Call("run_code", "{\"code\":\"SLEEP\",\"wait_seconds\":0.2}");
+    r = Call("run_code", "{\"code\":\"SLEEP\",\"wait_seconds\":0.2,\"say\":\"Долгая задача\"}");
     std::string t = ToolText(r);
     JVal tj;
     std::string err;
@@ -301,10 +305,10 @@ int main() {
     }
     Check(audit.find("| параметры: {\"code\":\"SLEEP\"") != std::string::npos,
           "audit: exact parameters of the call are logged");
-    Check(audit.find("Выполняет код 1С (5 симв.): SLEEP") != std::string::npos, "audit: the call is described in words");
+    Check(audit.find("Выполняет код (5 симв.): SLEEP") != std::string::npos, "audit: the call is described in words");
     Check(audit.find("ОТКЛОНЕНО: неверный или отсутствующий токен") != std::string::npos, "audit: a rejected request is logged");
     // the actions window gets time first, then the description (in the configured language, here English)
-    Check(host.reports.find("1|") != std::string::npos && host.reports.find("Runs 1C code (5 chars): SLEEP") != std::string::npos,
+    Check(host.reports.find("1|") != std::string::npos && host.reports.find("Runs code (5 chars): SLEEP") != std::string::npos,
           "window report: the call description in English");
     {
         size_t p = host.reports.find("1|");

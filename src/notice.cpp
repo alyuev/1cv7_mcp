@@ -334,8 +334,12 @@ bool McpNoticeConfirmExit(const McpExitTexts& t) {
     g_cCancel = W(t.cancel);
     g_cHasBtn = g_mcpConfirmExit;
     g_cCancelled = false;
+    // wide enough for the title and the agent's note (no "..." cut), but not wider than the work area
     int w = TextWidth(g_bold, g_cTitle) + 50;
+    int wn = TextWidth(g_font, g_cNote) + 50;
+    if(wn > w) w = wn;
     if(w < 420) w = 420;
+    if(w > wr.right - wr.left - 40) w = wr.right - wr.left - 40;
     int hh = 132;
     g_cBtn.right = w - 22;
     g_cBtn.left = g_cBtn.right - (TextWidth(g_font, g_cCancel) + 36);
