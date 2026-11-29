@@ -13,6 +13,9 @@ struct McpSettings {
     CString language;  // ru / en / bg for the agent's notes on screen; empty = from Windows
     CString logFile;   // call log file; empty = SYSLOG\1cmcp.log of the infobase; a folder = 1cmcp.log in it
     BOOL actionWindow; // show what the server does in a separate message window
+    BOOL badge;        // the badge at the toolbar row: agent connected / busy
+    BOOL banner;       // the banner under the toolbars with the agent's current action
+    BOOL confirmExit;  // before the agent closes 1C: 5 s countdown with Cancel
 };
 CString McpLanguage(const McpSettings& s);  // the effective one
 CString McpLogPath(const McpSettings& s);   // the effective call log file (relative = to the infobase folder)

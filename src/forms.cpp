@@ -706,6 +706,26 @@ static VOID CALLBACK HlTimer(HWND, UINT, UINT, DWORD) {
     }
 }
 
+// the main thread waits (e.g. before the agent's code ends the session) but the frame and the note must keep drawing:
+// step the highlights ourselves and let only the 1cmcp windows paint - no 1C messages, no other task meanwhile
+static BOOL CALLBACK HlPumpOwn(HWND h, LPARAM) {
+    char cls[32] = "";
+    GetClassNameA(h, cls, sizeof(cls));
+    if(!strcmp(cls, "1cmcpCallout") || !strcmp(cls, "1cmcpHighlight")) {
+        MSG m;
+        while(PeekMessageA(&m, h, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+    }
+    return TRUE;
+}
+void McpHighlightWait(int ms) {
+    DWORD t0 = GetTickCount();
+    while((int)(GetTickCount() - t0) < ms) {
+        if(!g_hl.empty()) HlTimer(NULL, 0, 0, GetTickCount());
+        EnumThreadWindows(GetCurrentThreadId(), HlPumpOwn, 0);
+        Sleep(30);
+    }
+}
+
 static int HlAdd(HlItem& it, int ms) {
     if(!g_say.empty()) {
         CMDIFrameWnd* mf = GetMainFrame();

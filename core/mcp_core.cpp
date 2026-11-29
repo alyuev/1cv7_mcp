@@ -862,9 +862,13 @@ JVal McpServer::ToolsList() {
         p.set("form", Prop("string", "Run inside this open form's module context (form attributes and Форма.<id> by "
                                      "name; the word Контекст does not work). Form: number, hwnd or title part."));
         AddWaitProps(p);
+        AddSay(p);
         list.push(Tool("run_code", "Выполнить код 1С",
                        "Compiles and runs 1C 7.7 module code. Returns Результат, errors, and messages printed by the "
-                       "code (Сообщить). A modal window gives task_id + buttons: dialog_button, then get_task.",
+                       "code (Сообщить). A modal window gives task_id + buttons: dialog_button, then get_task. "
+                       "Code that ends the session (ЗавершитьРаботуСистемы) first shows a card in the middle of 1C: the "
+                       "agent closes the program, 5 s countdown and Cancel (setting ConfirmExit); when the user cancels, "
+                       "the code does not run and the tool returns an error.",
                        p, "code", false));
 
         p = JVal::object();

@@ -12,12 +12,28 @@
 #include "forms.h"
 #include "ui.h"
 #include "msgwin.h"
+#include "notice.h"
+#include "mcp_log.h"
 
 #ifndef HWND_MESSAGE
 #define HWND_MESSAGE ((HWND)-3)
 #endif
 #define WM_MCP_WAKE (WM_APP + 0x31)
 #define WM_MCP_REPORT (WM_APP + 0x32)
+
+static std::string McpLangNow();  // language of the notes on screen (defined after g_run)
+
+// code of run_code/eval that ends the session: ЗавершитьРаботуСистемы / ExitSystem (CP1251, any case)
+static bool McpIsExitCode(const std::string& cp) {
+    std::string s(cp);
+    for(size_t i = 0; i < s.size(); i++) {
+        unsigned char c = (unsigned char)s[i];
+        if(c >= 'A' && c <= 'Z') s[i] = (char)(c + 32);
+        else if(c >= 0xC0 && c <= 0xDF) s[i] = (char)(c + 32);
+        else if(c == 0xA8) s[i] = (char)0xB8;
+    }
+    return s.find("завершитьработусистемы") != std::string::npos || s.find("exitsystem") != std::string::npos;
+}
 
 static LONG g_actionWindow = 0;  // the server's actions go to their own message window
 
@@ -215,10 +231,77 @@ class CMcpHost : public McpHost {
         ~SayScope() { McpSay(""); }
     };
 
+    // run_code/eval without a form: the say note goes to the main window
+    void MainWindowNote(const std::string& say) {
+        CWnd* mw = AfxGetMainWnd();
+        if(!mw || say.empty()) return;
+        McpSay(say);
+        bool saved = g_mcpHighlight;
+        g_mcpHighlight = true;
+        McpFlash(mw->m_hWnd, MCP_HL_FORM, 2500);
+        g_mcpHighlight = saved;
+    }
+
+    // badge busy + banner with the action for the time of a tool (acting tools only; the agent's say wins)
+    struct NoticeScope {
+        NoticeScope(const std::string& tool, const JVal& args) {
+            static const char* acting[] = {"run_code", "eval", "press_button", "set_value", "call_form_procedure",
+                                           "open_object", "close_form", "system_command", "read_table", NULL};
+            std::string action;
+            for(int i = 0; acting[i]; i++)
+                if(tool == acting[i]) {
+                    std::string say = args.get("say").asStr();
+                    action = say.empty() ? McpDescribeCall(tool, args, McpLangNow()) : say;
+                    break;
+                }
+            McpNoticeBegin(action, McpLangNow() == "en" ? "AI" : Cp1251ToUtf8("ИИ"));
+        }
+        ~NoticeScope() { McpNoticeEnd(); }
+    };
+
+    // the agent's code ends the session: the card in the middle (countdown, Cancel). false - the user cancelled
+    bool ConfirmExit(const std::string& say, std::string& text) {
+        std::string l = McpLangNow();
+        McpExitTexts t;
+        if(l == "en") {
+            t.title = "The agent closes the program via MCP";
+            t.note = say.empty() ? "This is not a crash." : say;
+            t.countFmt = "Closing in %d s...";
+            t.closing = "Closing...";
+            t.cancel = "Cancel";
+        } else if(l == "bg") {
+            t.title = Cp1251ToUtf8("Агентът затваря програмата през MCP");
+            t.note = say.empty() ? Cp1251ToUtf8("Това не е срив.") : say;
+            t.countFmt = Cp1251ToUtf8("Затваряне след %d с…");
+            t.closing = Cp1251ToUtf8("Затваря се…");
+            t.cancel = Cp1251ToUtf8("Отказ");
+        } else {
+            t.title = Cp1251ToUtf8("Агент закрывает программу через MCP");
+            t.note = say.empty() ? Cp1251ToUtf8("Это не сбой.") : say;
+            t.countFmt = Cp1251ToUtf8("Закрытие через %d с…");
+            t.closing = Cp1251ToUtf8("Закрывается…");
+            t.cancel = Cp1251ToUtf8("Отмена");
+        }
+        Report(t.title + " - " + t.note, 0);
+        if(McpNoticeConfirmExit(t)) return true;
+        std::string msg = l == "en" ? std::string("The user cancelled closing the program")
+                        : Cp1251ToUtf8(l == "bg" ? "Потребителят отказа затварянето на програмата"
+                                                 : "Пользователь отменил закрытие программы");
+        Report(msg, 4);
+        text = Error(msg);
+        return false;
+    }
+
     virtual bool RunTool(const std::string& tool, const JVal& args, std::string& text) {
         SayScope say(args.get("say").asStr());
-        if(tool == "eval")
-            return RunModule("Результат = " + Utf8ToCp1251(args.get("expression").asStr()) + ";\r\n", 1, text);
+        NoticeScope notice(tool, args);
+        if(tool == "eval") {
+            bool exiting = McpIsExitCode(Utf8ToCp1251(args.get("expression").asStr()));
+            if(exiting && !ConfirmExit(args.get("say").asStr(), text)) return false;
+            bool ok = RunModule("Результат = " + Utf8ToCp1251(args.get("expression").asStr()) + ";\r\n", 1, text);
+            if(exiting) McpNoticeExitDone();
+            return ok;
+        }
         if(tool == "run_code") {
             CBLContext* ctx = NULL;
             CBLModule7* fm = NULL;
@@ -233,7 +316,15 @@ class CMcpHost : public McpHost {
                 fm = McpFormModule(f);
                 McpFlash(f.frame, MCP_HL_FORM, 1500);
             }
-            return RunModule(Utf8ToCp1251(args.get("code").asStr()), 0, text, ctx, fm);
+            std::string code = Utf8ToCp1251(args.get("code").asStr());
+            bool exiting = McpIsExitCode(code);
+            if(exiting) {
+                if(!ConfirmExit(args.get("say").asStr(), text)) return false;
+            } else if(!ctx)
+                MainWindowNote(args.get("say").asStr());
+            bool ok = RunModule(code, 0, text, ctx, fm);
+            if(exiting) McpNoticeExitDone();
+            return ok;
         }
         if(tool == "metadata") return Metadata(args, text);
         if(tool == "caption") {
@@ -714,6 +805,11 @@ static CString g_userDir;
 static CString g_url;
 static McpSettings g_run;  // settings of the running server
 
+// language of the notes on screen: ru / en / bg
+static std::string McpLangNow() {
+    return std::string((LPCSTR)McpLanguage(g_run));
+}
+
 static CString BaseDir() {
     if(g_baseDir.IsEmpty()) g_baseDir = EvalString("КаталогИБ()");
     return g_baseDir;
@@ -845,6 +941,9 @@ void McpLoadSettings(McpSettings& s) {
     s.language.Empty();
     s.logFile.Empty();
     s.actionWindow = TRUE;
+    s.badge = TRUE;
+    s.banner = TRUE;
+    s.confirmExit = TRUE;
     CString p = McpSettingsPath();
     if(p.IsEmpty()) return;
     char buf[512];
@@ -861,7 +960,13 @@ void McpLoadSettings(McpSettings& s) {
     GetPrivateProfileStringA("Server", "LogFile", "", buf, sizeof(buf), p);
     s.logFile = buf;
     s.actionWindow = GetPrivateProfileIntA("Server", "ActionWindow", 1, p) != 0;
+    s.badge = GetPrivateProfileIntA("Server", "Badge", 1, p) != 0;
+    s.banner = GetPrivateProfileIntA("Server", "Banner", 1, p) != 0;
+    s.confirmExit = GetPrivateProfileIntA("Server", "ConfirmExit", 1, p) != 0;
     g_mcpHighlight = s.highlight != 0;  // what is in the file is what is shown
+    g_mcpBadge = s.badge != 0;
+    g_mcpBanner = s.banner != 0;
+    g_mcpConfirmExit = s.confirmExit != 0;
 }
 
 BOOL McpSaveSettings(const McpSettings& s) {
@@ -879,6 +984,10 @@ BOOL McpSaveSettings(const McpSettings& s) {
            WritePrivateProfileStringA("Server", "Language", s.language.IsEmpty() ? NULL : (LPCSTR)s.language, p) &&
            WritePrivateProfileStringA("Server", "LogFile", s.logFile.IsEmpty() ? NULL : (LPCSTR)s.logFile, p) &&
            WritePrivateProfileStringA("Server", "ActionWindow", s.actionWindow ? "1" : "0", p) &&
+           (g_mcpBadge = s.badge != 0, g_mcpBanner = s.banner != 0, g_mcpConfirmExit = s.confirmExit != 0, 1) &&
+           WritePrivateProfileStringA("Server", "Badge", s.badge ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Server", "Banner", s.banner ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Server", "ConfirmExit", s.confirmExit ? "1" : "0", p) &&
            (McpApplyActionWindow(s.actionWindow), 1);
 }
 
@@ -1023,6 +1132,7 @@ BOOL McpServerStart(const McpSettings& s, CString& err) {
 }
 
 void McpServerStop() {
+    McpNoticeStop();
     if(g_server) g_server->Stop();
 }
 BOOL McpServerRunning() { return g_server && g_server->IsRunning(); }

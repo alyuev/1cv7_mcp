@@ -204,6 +204,9 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_AUTOSTART, s.autoStart ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_HIGHLIGHT, s.highlight ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_ACTIONWIN, s.actionWindow ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(m_hwnd, IDC_BADGE, s.badge ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(m_hwnd, IDC_BANNER, s.banner ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(m_hwnd, IDC_CONFIRMEXIT, s.confirmExit ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextA(m_hwnd, IDC_LOGFILE, s.logFile);
         SetDlgItemTextA(m_hwnd, IDC_INIPATH, "Файл настроек: " + McpSettingsPath());
         SetDlgItemTextA(m_hwnd, IDC_VERSION, "Сервер MCP для ИИ-агентов (1cmcp " MCP_VERSION ")");
@@ -229,6 +232,9 @@ class CMcpOptPage : public IPropertyPage {
         s.autoStart = IsDlgButtonChecked(m_hwnd, IDC_AUTOSTART) == BST_CHECKED;
         s.highlight = IsDlgButtonChecked(m_hwnd, IDC_HIGHLIGHT) == BST_CHECKED;
         s.actionWindow = IsDlgButtonChecked(m_hwnd, IDC_ACTIONWIN) == BST_CHECKED;
+        s.badge = IsDlgButtonChecked(m_hwnd, IDC_BADGE) == BST_CHECKED;
+        s.banner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
+        s.confirmExit = IsDlgButtonChecked(m_hwnd, IDC_CONFIRMEXIT) == BST_CHECKED;
         GetDlgItemTextA(m_hwnd, IDC_LOGFILE, buf, sizeof(buf));
         s.logFile = buf;
         s.logFile.TrimLeft();
@@ -302,6 +308,9 @@ class CMcpOptPage : public IPropertyPage {
             case IDC_AUTOSTART:
             case IDC_HIGHLIGHT:
             case IDC_ACTIONWIN:
+            case IDC_BADGE:
+            case IDC_BANNER:
+            case IDC_CONFIRMEXIT:
                 if(code == BN_CLICKED) SetDirty();
                 break;
             case IDC_LOGFILE:
