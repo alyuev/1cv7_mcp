@@ -353,7 +353,7 @@ class CMcpOptPage : public IPropertyPage {
             McpBrokerSettings b;
             McpLoadBroker(b);
             CString link = McpBrokerLinkText(), reg = McpBrokerRegText();
-            if(!m_brokerErr.IsEmpty()) link += " (" + m_brokerErr + ")";
+            if(!m_brokerErr.IsEmpty() && link.Find(m_brokerErr) < 0) link += " (" + m_brokerErr + ")";
             char cur2[1024];
             GetDlgItemTextA(m_hwnd, IDC_B_LINK, cur2, sizeof(cur2));
             if(link != cur2) SetDlgItemTextA(m_hwnd, IDC_B_LINK, link);

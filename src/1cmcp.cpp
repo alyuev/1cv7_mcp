@@ -1230,7 +1230,7 @@ CString McpBrokerApply() {
         McpBrokerNewKey(b);
         McpSaveBroker(b);
     }
-    if(!McpServerRunning()) return "MCP-сервер не запущен: брокеру нечем отвечать";
+    if(!McpServerRunning()) return "MCP-сервер остановлен";
     McpBrokerConfig c;
     c.url = (LPCSTR)b.url;
     c.key = (LPCSTR)b.key;
@@ -1244,7 +1244,7 @@ CString McpBrokerApply() {
     c.info = Cp1251ToUtf8((LPCSTR)("Каталог ИБ: " + BaseDir() + "; пользователь: " + EvalString("ИмяПользователя()")));
     c.version = MCP_VERSION;
     if(!g_broker) g_broker = new McpBroker();
-    if(!g_broker->Start(c, g_server)) return "не удалось запустить подключение к брокеру (адрес?)";
+    if(!g_broker->Start(c, g_server)) return "неверный адрес брокера";
     return CString();
 }
 
@@ -1264,12 +1264,12 @@ static CString NetErrorText(const std::string& e) {
     size_t sp = e.find_last_of(' ');
     long code = sp == std::string::npos ? 0 : atol(e.c_str() + sp + 1);
     switch(code) {
-        case 12007: return "адрес брокера не найден (DNS)";
-        case 12029: return "не удалось подключиться к брокеру (сервер недоступен или порт закрыт)";
-        case 12002: return "брокер не ответил вовремя";
-        case 12030: case 12031: return "соединение с брокером оборвалось";
+        case 12007: return "адрес брокера не найден";
+        case 12029: return "брокер недоступен";
+        case 12002: return "брокер не отвечает";
+        case 12030: case 12031: return "соединение оборвалось";
         case 12157: case 12175: case 12045: case 12038: case 12037: case 12044:
-            return "ошибка защищённого соединения (TLS/сертификат) - на старой Windows нужны обновления TLS 1.2 и корневых сертификатов";
+            return "ошибка TLS/сертификата (обновите Windows)";
     }
     return e.empty() ? CString("нет ответа") : CString(e.c_str());
 }
@@ -1278,8 +1278,8 @@ static CString NetErrorText(const std::string& e) {
 CString McpBrokerLinkText() {
     McpBrokerSettings b;
     McpLoadBroker(b);
-    if(!b.enabled) return "Связь с брокером: выключено (флажок «Подключаться к MCP-брокеру»)";
-    if(!McpServerRunning()) return "Связь с брокером: нет - MCP-сервер в 1С остановлен";
+    if(!b.enabled) return "Связь с брокером: выключена";
+    if(!McpServerRunning()) return "Связь с брокером: НЕТ - MCP-сервер остановлен";
     if(!g_broker || !g_broker->IsRunning()) return "Связь с брокером: не запущена (нажмите «Применить»)";
     long ago = g_broker->SecondsSinceAnswer();
     CString t;
@@ -1288,15 +1288,10 @@ CString McpBrokerLinkText() {
         if(ago < 45) {
             return "Связь с брокером: есть";
         }
-        t.Format("Связь с брокером: есть, но брокер не отвечает уже %ld с", ago);
+        t.Format("Связь с брокером: брокер молчит %ld с", ago);
         return t;
     }
     t = "Связь с брокером: НЕТ - " + NetErrorText(g_broker->LastError());
-    if(ago >= 0) {
-        CString w;
-        w.Format("; последний ответ %ld с назад", ago);
-        t += w;
-    }
     return t;  // retried every 10 s
 }
 
@@ -1326,18 +1321,18 @@ int McpBrokerRegState() {
 CString McpBrokerRegText() {
     McpBrokerSettings b;
     McpLoadBroker(b);
-    if(!b.enabled || !g_broker || !g_broker->IsRunning()) return "Регистрация на брокере: -";
+    if(!b.enabled || !g_broker || !g_broker->IsRunning()) return "Регистрация: -";
     CString name = Utf8ToCp1251(g_broker->BaseName()).c_str();
     CString t;
     switch(g_broker->Reg()) {
         case McpBroker::REG_PENDING:
-            return "Регистрация: ЖДЁТ подтверждения администратором, код для сверки: " + b.code;
+            return "Регистрация: ждёт подтверждения, код " + b.code;
         case McpBroker::REG_ACTIVE:
             return "Регистрация: подтверждена";
         case McpBroker::REG_BLOCKED:
-            return "Регистрация: ЗАБЛОКИРОВАНА администратором брокера";
+            return "Регистрация: ЗАБЛОКИРОВАНА администратором";
     }
-    return "Регистрация: неизвестна (нет ответа брокера)";
+    return "Регистрация: нет ответа брокера";
 }
 
 // Runs once in the 1C main thread right after the DLL is loaded (posted from DllMain):
