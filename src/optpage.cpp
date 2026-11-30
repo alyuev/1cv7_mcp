@@ -604,11 +604,40 @@ static VOID CALLBACK WatchTimerProc(HWND, UINT, UINT, DWORD) {
     __except(McpTraceExc("WatchTimerProc", GetExceptionInformation())) { g_watchState = -2; }
 }
 
+// The options window of 1C (Сервис -> Параметры) is open right now? Adding a page to its site while it is open
+// crashed 1C in frame.dll when that window was closed (component loaded while the user had the options open).
+static BOOL OptionsWindowOpen(CAppFrame* app) {
+    HWND site = app->m_OlePropertyPageSite.m_hWnd;
+    if(site && IsWindow(site)) return TRUE;
+    HWND h = NULL;
+    while((h = FindWindowExA(NULL, h, "#32770", NULL)) != NULL) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        char t[128] = "";
+        if(pid == GetCurrentProcessId() && IsWindowVisible(h) && GetWindowTextA(h, t, sizeof(t)) &&
+           strcmp(t, "Настройка параметров системы") == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static UINT g_deferTimer = 0;
+static VOID CALLBACK DeferTimerProc(HWND, UINT, UINT, DWORD) {
+    KillTimer(NULL, g_deferTimer);
+    g_deferTimer = 0;
+    McpRegisterOptionsPage();
+}
+
 void McpRegisterOptionsPage() {
     McpTrace("McpRegisterOptionsPage: уже добавлена=%d", g_pageAdded);
     if(g_pageAdded) return;
     CAppFrame* app = (CAppFrame*)AfxGetApp();
     if(!app) return;
+    if(OptionsWindowOpen(app)) {  // add the page once the options window is closed
+        McpTrace("Регистрация страницы отложена: открыто окно параметров");
+        if(!g_deferTimer) g_deferTimer = SetTimer(NULL, 0, 1000, DeferTimerProc);
+        return;
+    }
     if(!g_cookie) {
         HRESULT hr = CoRegisterClassObject(GUID_McpPage, &g_factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &g_cookie);
         McpTrace("Регистрация страницы: CoRegisterClassObject = 0x%08lX, cookie=%lu", (DWORD)hr, g_cookie);
@@ -629,6 +658,8 @@ void McpRegisterOptionsPage() {
 
 void McpUnregisterOptionsPage() {
     McpTrace("McpUnregisterOptionsPage: добавлена=%d", g_pageAdded);
+    if(g_deferTimer) KillTimer(NULL, g_deferTimer);
+    g_deferTimer = 0;
     if(g_watchTimer) KillTimer(NULL, g_watchTimer);
     g_watchTimer = 0;
     if(!g_pageAdded) return;
