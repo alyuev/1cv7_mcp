@@ -977,7 +977,6 @@ bool McpSystemCommand(long code, const McpForm* f, std::string& err) {
     return true;
 }
 
-
 // ---------------------------------------------------------------- keyboard
 // Keys as if the user pressed them in the active form: WM_KEYDOWN/WM_KEYUP go through the 1C message loop, so
 // accelerators, form hotkeys and ѕриЌажатии нопки лавиатуры (1C++/FormEx hooks) see them. Ctrl/Shift/Alt: the
