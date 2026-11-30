@@ -37,6 +37,10 @@ CBLModule7* McpFormModule(const McpForm& f);
 bool McpPressButton(const McpForm& f, const std::string& button, std::string& err, JVal& info);
 // WM_COMMAND to the main frame (optionally after activating a form)
 bool McpSystemCommand(long code, const McpForm* f, std::string& err);
+// keys as if the user pressed them in the active form (f activated first): "Ctrl+H", "F4", "Ctrl+Shift+F5 Enter".
+// Handled by 1C after the call returns (the tool waits for that).
+// post: window messages to the focused control (no 1C to the front, but keyboard hooks do not see them)
+bool McpPressKeys(const std::string& keys, const McpForm* f, bool post, std::string& err, JVal& info);
 // cells of a table document window (moxel, CSheetDoc): rows [from, from+max) as arrays of strings
 // call a procedure/function of the form module by name (also without Экспорт); args: JSON array
 bool McpCallFormProc(const McpForm& f, const std::string& name, const JVal& args, JVal& out, std::string& err);
