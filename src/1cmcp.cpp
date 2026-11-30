@@ -1286,8 +1286,7 @@ CString McpBrokerLinkText() {
     if(g_broker->LinkOk() && ago >= 0) {
         // a poll waits up to 25 s for work: an answer within 45 s is a live link
         if(ago < 45) {
-            t.Format("Связь с брокером: есть; запросов через брокер: %ld", McpBrokerCalls());
-            return t;
+            return "Связь с брокером: есть";
         }
         t.Format("Связь с брокером: есть, но брокер не отвечает уже %ld с", ago);
         return t;
