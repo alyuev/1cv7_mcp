@@ -10,6 +10,9 @@
 
 class McpServer;
 
+// a message of the broker for the AI window (UTF-8 JSON {"id","kind","text"}); called in the poll thread
+typedef void (*McpBrokerChatFn)(const std::string& json);
+
 struct McpBrokerConfig {
     std::string url;       // https://broker-host[:port]  (no path)
     std::string key;       // agent key: secret of this base, >= 24 chars
@@ -48,6 +51,10 @@ class McpBroker {
     int Reg() const { return (int)m_reg; }         // what the broker said about this base
     std::string LastError();                       // network/HTTP error of the last failed request (English)
 
+    // AI window: send a request typed by the 1C user (any thread, blocks up to 20 s). resp = broker JSON answer.
+    bool Ask(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err);
+    static void SetChatHandler(McpBrokerChatFn fn) { s_chat = fn; }
+
   private:
     static unsigned __stdcall Thread(void* p);
     static unsigned __stdcall CallThread(void* p);
@@ -57,6 +64,7 @@ class McpBroker {
              DWORD timeoutMs);
     void SetError(const std::string& e);
 
+    static McpBrokerChatFn s_chat;
     McpBrokerConfig m_cfg;
     McpServer* m_server;
     HANDLE m_thread;

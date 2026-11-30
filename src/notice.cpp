@@ -6,6 +6,9 @@
 #include "notice.h"
 #include "mcp_page.h"
 #include "forms.h"
+#include "chat.h"
+
+bool McpBrokerChatReady();
 
 #ifndef WS_EX_NOACTIVATE
 #define WS_EX_NOACTIVATE 0x08000000L
@@ -106,7 +109,9 @@ static void RoundBox(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int 
 }
 
 static void PaintBadge(HDC dc, const RECT& rc) {
-    RoundBox(dc, rc, g_busy ? RGB(232, 118, 20) : RGB(140, 140, 140), RGB(255, 255, 255), 0, rc.bottom);
+    // orange: a tool runs; violet: a request of the AI window is out; grey: idle
+    RoundBox(dc, rc, g_busy ? RGB(232, 118, 20) : McpChatBusy() ? RGB(122, 63, 209) : RGB(140, 140, 140),
+             RGB(255, 255, 255), 0, rc.bottom);
     HGDIOBJ of = SelectObject(dc, g_small);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
@@ -196,10 +201,17 @@ static LRESULT CALLBACK NoticeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         break;
+    case WM_RBUTTONUP:
+        if(kind == NK_BADGE) McpApplyActionWindow(TRUE);  // what the agent did: the actions window
+        return 0;
     case WM_LBUTTONUP: {
         POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
-        if(kind == NK_BADGE)
-            McpApplyActionWindow(TRUE);  // what the agent did: the actions window
+        if(kind == NK_BADGE) {
+            if(McpBrokerChatReady())
+                McpChatToggle();  // the AI window: a request to the agent
+            else
+                McpApplyActionWindow(TRUE);  // what the agent did: the actions window
+        }
         else if(kind == NK_CARD && g_cHasBtn && PtInRect(&g_cBtn, p))
             g_cCancelled = true;
         return 0;
@@ -246,10 +258,25 @@ static void LayoutBadge(const RECT& wr) {
     if(!g_badge) return;
     int w = TextWidth(g_small, g_badgeText) + 18, hh = 18;
     if(w < 30) w = 30;
-    RECT mf;
-    GetWindowRect(MainFrame(), &mf);
-    int y = wr.top - hh - 5;  // in the toolbar row, right of the buttons
-    if(y < mf.top + 30) y = wr.top + 6;
+    HWND mf = MainFrame();
+    RECT mr;
+    GetWindowRect(mf, &mr);
+    // the menu bar: right above the client area; its right end is free (menu items are on the left), but a maximized
+    // form puts its min/restore/close buttons there
+    POINT c = {0, 0};
+    ClientToScreen(mf, &c);
+    int mh = GetSystemMetrics(SM_CYMENU);
+    if(GetMenu(mf) && c.y - mh >= mr.top) {
+        int right = mr.right - GetSystemMetrics(SM_CXFRAME) - 6;
+        HWND mdi = FindWindowExA(mf, NULL, "MDIClient", NULL);
+        BOOL maxed = FALSE;
+        if(mdi && SendMessage(mdi, WM_MDIGETACTIVE, 0, (LPARAM)&maxed) && maxed) right -= 3 * GetSystemMetrics(SM_CXMENUSIZE) + 6;
+        if(hh > mh - 2) hh = mh - 2;
+        Place(g_badge, right - w, c.y - mh + (mh - hh) / 2 - 1, w, hh, hh);
+        return;
+    }
+    int y = wr.top - hh - 5;  // no menu bar: in the toolbar row, right of the buttons
+    if(y < mr.top + 30) y = wr.top + 6;
     Place(g_badge, wr.right - w - 10, y, w, hh, hh);
 }
 
@@ -269,10 +296,13 @@ static void Tick(bool repaint) {
     DWORD now = GetTickCount();
     RECT wr;
     bool area = WorkRect(wr);
-    bool badgeOn = area && g_mcpBadge && (g_busy || now - g_last < IDLE_HIDE_MS);
+    bool badgeOn = area && g_mcpBadge && (g_busy || now - g_last < IDLE_HIDE_MS || McpBrokerChatReady());
     if(badgeOn) {
         LayoutBadge(wr);
-        if(repaint && g_badge) RedrawWindow(g_badge, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        static bool chatWas = false;
+        bool chatNow = McpChatBusy();
+        if((repaint || chatNow != chatWas) && g_badge) RedrawWindow(g_badge, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        chatWas = chatNow;
     } else
         Hide(g_badge);
     bool bannerOn = area && g_mcpBanner && !g_bannerText.empty() && (g_busy || g_bannerAlpha > 0);
@@ -312,6 +342,10 @@ void McpNoticeBegin(const std::string& action, const std::string& badgeLabel) {
         g_bannerAlpha = 235;
     }
     Tick(true);  // drawn now: the main thread is busy until the tool ends
+}
+
+void McpNoticePoke() {
+    Tick(false);
 }
 
 void McpNoticeEnd() {

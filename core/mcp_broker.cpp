@@ -177,6 +177,25 @@ static std::string StatusOf(const std::string& resp) {
     return v.get("status").asStr();
 }
 
+McpBrokerChatFn McpBroker::s_chat = NULL;
+
+bool McpBroker::Ask(const std::string& text, const std::string& user, std::string& resp, std::string& err) {
+    if(!m_thread) {
+        err = "not running";
+        return false;
+    }
+    JVal r = JVal::object();
+    r.set("text", JVal::string(text));
+    r.set("user", JVal::string(user));
+    int st = Http("POST", "/agent/ask", r.dump(), resp, err, 20000);
+    if(st != 200 && st) {
+        char b[32];
+        sprintf(b, "HTTP %d", st);
+        err = b;
+    }
+    return st == 200;
+}
+
 unsigned __stdcall McpBroker::Thread(void* p) {
     ((McpBroker*)p)->Run();
     return 0;
@@ -220,6 +239,7 @@ void McpBroker::Run() {
             InterlockedExchange(&m_reg, rs == "active" ? REG_ACTIVE : rs == "pending" ? REG_PENDING
                                         : rs == "blocked" ? REG_BLOCKED : REG_UNKNOWN);
             registered = true;
+            if(rs == "active") InterlockedExchange(&m_state, MCPB_ONLINE);  // the AI window is usable at once
         }
         int st = Http("GET", "/agent/poll", std::string(), resp, err, 40000);
         if(st == 204 || st == 200) InterlockedExchange(&m_reg, REG_ACTIVE);
@@ -230,7 +250,10 @@ void McpBroker::Run() {
             c->self = this;
             c->server = m_server;
             std::string pe;
-            if(JVal::parse(resp, c->item, pe)) {
+            if(JVal::parse(resp, c->item, pe) && c->item.get("chat").isObj()) {  // for the AI window, not an MCP call
+                if(s_chat) s_chat(c->item.get("chat").dump());
+                delete c;
+            } else if(c->item.isObj()) {
                 unsigned tid;
                 HANDLE h = (HANDLE)_beginthreadex(NULL, 0, CallThread, c, 0, &tid);
                 if(h) CloseHandle(h); else delete c;

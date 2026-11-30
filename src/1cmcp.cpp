@@ -12,6 +12,7 @@
 #include "forms.h"
 #include "ui.h"
 #include "msgwin.h"
+#include "chat.h"
 #include "notice.h"
 #include "mcp_log.h"
 #include "mcp_broker.h"
@@ -1335,6 +1336,37 @@ CString McpBrokerRegText() {
     return "Регистрация: нет ответа брокера";
 }
 
+// ---------------------------------------------------------------- AI window (chat.cpp)
+bool McpBrokerChatReady() {
+    return McpServerRunning() && g_broker && g_broker->IsRunning() && g_broker->State() == MCPB_ONLINE;
+}
+
+CString McpBrokerBaseTitle() {
+    if(g_broker && !g_broker->BaseName().empty()) return Utf8ToCp1251(g_broker->BaseName()).c_str();
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    return b.name;
+}
+
+CString McpUserName1C() {
+    CString u = EvalString("ИмяПользователя()");
+    if(u.IsEmpty()) {
+        char b[128];
+        DWORD n = sizeof(b);
+        if(GetUserNameA(b, &n)) u = b;
+    }
+    return u;
+}
+
+bool McpBrokerAskBlocking(const std::string& text, const std::string& user, std::string& resp, std::string& err) {
+    McpBroker* b = g_broker;
+    if(!b) {
+        err = "broker is off";
+        return false;
+    }
+    return b->Ask(text, user, resp, err);
+}
+
 // Runs once in the 1C main thread right after the DLL is loaded (posted from DllMain):
 // adds the options page, creates the user's 1cmcp.ini with a fresh token, starts the server if asked.
 static UINT g_initTimer = 0;
@@ -1368,6 +1400,7 @@ static VOID CALLBACK InitTimerProc(HWND, UINT, UINT, DWORD) {
         if(!McpServerStart(s, err) && pBkEndUI)
             pBkEndUI->DoMessageLine("1cmcp: сервер не запущен: " + err, mmExclamation);
     }
+    McpChatInit();
     CString berr = McpBrokerApply();
     if(!berr.IsEmpty() && pBkEndUI) pBkEndUI->DoMessageLine("1cmcp: брокер: " + berr, mmExclamation);
 }

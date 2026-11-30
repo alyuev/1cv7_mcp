@@ -13,6 +13,7 @@ extern bool g_mcpConfirmExit;  // setting ConfirmExit: the card waits 5 s and ca
 // a tool starts in the main thread: badge -> busy; banner (when action is not empty) shows the action.
 // Drawn at once, before the tool runs (the main thread is busy until it ends).
 void McpNoticeBegin(const std::string& action, const std::string& badgeLabel);
+void McpNoticePoke();  // every 2 s: the badge shows up / goes away with the link to the broker
 void McpNoticeEnd();  // the tool ended: badge -> idle, the banner stays a little and fades
 
 struct McpExitTexts {
