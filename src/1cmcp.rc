@@ -67,7 +67,7 @@ BEGIN
     GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,146,254,70
     CONTROL         "Подключаться к:",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,159,74,10
     EDITTEXT        IDC_B_URL,86,158,164,12,ES_AUTOHSCROLL
-    LTEXT           "Имя базы:",-1,10,175,36,8
+    LTEXT           "ID базы:",-1,10,175,36,8
     EDITTEXT        IDC_B_NAME,48,173,100,12,ES_AUTOHSCROLL
     PUSHBUTTON      "Перерегистрировать",IDC_B_NEWKEY,170,172,80,14
     CONTROL         "",IDC_DOT_LINK,"Static",SS_OWNERDRAW,10,190,8,8

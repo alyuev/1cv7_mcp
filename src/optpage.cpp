@@ -271,6 +271,10 @@ class CMcpOptPage : public IPropertyPage {
         b.name = buf;
         b.name.TrimLeft();
         b.name.TrimRight();
+        // the name is part of the URL /mcp/<name>: spaces become '-' (the broker does the same)
+        b.name.Replace(' ', '-');
+        b.name.Replace('\t', '-');
+        while(b.name.Find("--") >= 0) b.name.Replace("--", "-");
     }
     void Read(McpSettings& s) {
         char buf[512];
@@ -485,6 +489,8 @@ class CMcpOptPage : public IPropertyPage {
         AddTip(tip, IDC_LOGBROWSE, "Выбрать файл журнала вызовов.");
 #ifdef IDC_B_NEWKEY
         AddTip(tip, IDC_B_NEWKEY, "-");  // the text depends on the state, see UpdateStatus
+        AddTip(tip, IDC_B_NAME, "ID базы на брокере: часть адреса /mcp/<имя> и имени 1c-<имя> у ИИ-агента. Латиница, "
+                                "цифры, - и _; пробел заменится на -. Администратор брокера может его изменить при подтверждении.");
         AddTip(tip, IDC_B_ENABLED, "База сама подключается к брокеру по этому адресу (входящие порты не нужны).");
 #endif
     }
