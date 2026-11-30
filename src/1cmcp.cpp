@@ -255,7 +255,7 @@ class CMcpHost : public McpHost {
     struct NoticeScope {
         NoticeScope(const std::string& tool, const JVal& args) {
             static const char* acting[] = {"run_code", "eval", "press_button", "set_value", "call_form_procedure",
-                                           "open_object", "close_form", "system_command", "read_table", NULL};
+                                           "open_object", "close_form", "system_command", "press_keys", "read_table", NULL};
             std::string action;
             for(int i = 0; acting[i]; i++)
                 if(tool == acting[i]) {
@@ -590,6 +590,41 @@ class CMcpHost : public McpHost {
             r.set("forms", McpFormsJson());
             text = r.dump();
             return true;
+        }
+        if(tool == "press_keys") {
+            McpForm f;
+            std::string err;
+            bool hasForm = args.has("form");
+            if(hasForm && !McpFindForm(args, f, err)) {
+                text = Error(err);
+                return false;
+            }
+            int msgBefore = MsgLineCount();
+            JVal r = JVal::object(), info = JVal::object();
+            bool ok = McpPressKeys(args.get("keys").asStr(), hasForm ? &f : NULL, args.get("method").asStr() == "post", err, info);
+            if(ok) {  // let 1C handle the posted keys (and open what they open) before answering
+                DWORD end = GetTickCount() + 1500;
+                MSG m;
+                while(GetTickCount() < end) {
+                    while(PeekMessage(&m, NULL, 0, 0, PM_REMOVE)) {
+                        if(!AfxGetApp()->PreTranslateMessage(&m)) {
+                            TranslateMessage(&m);
+                            DispatchMessage(&m);
+                        }
+                    }
+                    Sleep(20);
+                }
+            }
+            r.set("keys", info);
+            if(!ok) r.set("error", JVal::string(err));
+            r.set("forms", McpFormsJson());
+            int msgAfter = MsgLineCount();
+            if(msgAfter > msgBefore) {
+                JVal lines = MsgLines(msgBefore, 200);
+                if(lines.size()) r.set("messages", lines);
+            }
+            text = r.dump();
+            return ok;
         }
         if(tool == "form_controls" || tool == "press_button" || tool == "system_command" ||
            tool == "call_form_procedure") {

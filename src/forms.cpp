@@ -977,6 +977,213 @@ bool McpSystemCommand(long code, const McpForm* f, std::string& err) {
     return true;
 }
 
+
+// ---------------------------------------------------------------- keyboard
+// Keys as if the user pressed them in the active form: WM_KEYDOWN/WM_KEYUP go through the 1C message loop, so
+// accelerators, form hotkeys and ѕриЌажатии нопки лавиатуры (1C++/FormEx hooks) see them. Ctrl/Shift/Alt: the
+// thread keyboard state says "pressed" (GetKeyState) until all posted keys are handled, then it is restored.
+#define WM_MCP_KEYS_DONE (WM_APP + 81)
+extern HINSTANCE g_hInstDll;
+static BYTE g_keyState[256];
+struct McpKeyCombo {
+    bool ctrl, shift, alt;
+    int vk;
+};
+static HWND g_keyWnd = NULL;
+
+static LRESULT CALLBACK KeyWndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_MCP_KEYS_DONE) {
+        BYTE st[256];
+        GetKeyboardState(st);
+        st[VK_CONTROL] = g_keyState[VK_CONTROL];
+        st[VK_LCONTROL] = g_keyState[VK_LCONTROL];
+        st[VK_SHIFT] = g_keyState[VK_SHIFT];
+        st[VK_LSHIFT] = g_keyState[VK_LSHIFT];
+        st[VK_MENU] = g_keyState[VK_MENU];
+        st[VK_LMENU] = g_keyState[VK_LMENU];
+        SetKeyboardState(st);
+        return 0;
+    }
+    return DefWindowProc(h, msg, wp, lp);
+}
+
+static HWND KeyWnd() {
+    if(!g_keyWnd) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = KeyWndProc;
+        wc.hInstance = g_hInstDll;
+        wc.lpszClassName = "1cmcpKeys";
+        RegisterClassA(&wc);
+        g_keyWnd = CreateWindowA("1cmcpKeys", "", 0, 0, 0, 0, 0, (HWND)-3 /*HWND_MESSAGE*/, NULL, g_hInstDll, NULL);
+    }
+    return g_keyWnd;
+}
+
+static int KeyCode(const std::string& k0) {
+    std::string k;
+    for(size_t i = 0; i < k0.size(); i++) k += (char)toupper((unsigned char)k0[i]);
+    if(k.size() == 1 && ((k[0] >= 'A' && k[0] <= 'Z') || (k[0] >= '0' && k[0] <= '9'))) return k[0];
+    if(k.size() >= 2 && k[0] == 'F' && isdigit((unsigned char)k[1])) {
+        int n = atoi(k.c_str() + 1);
+        if(n >= 1 && n <= 24) return VK_F1 + n - 1;
+    }
+    static const struct { const char* n; int vk; } names[] = {
+        {"ENTER", VK_RETURN}, {"RETURN", VK_RETURN}, {"ESC", VK_ESCAPE}, {"ESCAPE", VK_ESCAPE}, {"TAB", VK_TAB},
+        {"SPACE", VK_SPACE}, {"BACKSPACE", VK_BACK}, {"BS", VK_BACK}, {"DEL", VK_DELETE}, {"DELETE", VK_DELETE},
+        {"INS", VK_INSERT}, {"INSERT", VK_INSERT}, {"HOME", VK_HOME}, {"END", VK_END}, {"PGUP", VK_PRIOR},
+        {"PAGEUP", VK_PRIOR}, {"PGDN", VK_NEXT}, {"PAGEDOWN", VK_NEXT}, {"UP", VK_UP}, {"DOWN", VK_DOWN},
+        {"LEFT", VK_LEFT}, {"RIGHT", VK_RIGHT}, {"PLUS", VK_ADD}, {"MINUS", VK_SUBTRACT}, {"MULTIPLY", VK_MULTIPLY},
+        {"DIVIDE", VK_DIVIDE}, {NULL, 0}};
+    for(int ni = 0; names[ni].n; ni++)
+        if(k == names[ni].n) return names[ni].vk;
+    return 0;
+}
+
+static void InputKey(int vk, bool down) {
+    BYTE sc = (BYTE)MapVirtualKeyA(vk, 0);
+    DWORD fl = down ? 0 : KEYEVENTF_KEYUP;
+    if(vk == VK_DELETE || vk == VK_INSERT || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT ||
+       (vk >= VK_LEFT && vk <= VK_DOWN) || vk == VK_DIVIDE)
+        fl |= KEYEVENTF_EXTENDEDKEY;
+    keybd_event((BYTE)vk, sc, fl, 0);
+}
+
+// 1C to the front: SetForegroundWindow is refused to a background process unless it just got input - a released
+// Alt counts as input (the usual trick)
+static bool BringToFront(HWND mf) {
+    if(GetForegroundWindow() == mf) return true;
+    if(IsIconic(mf)) ShowWindow(mf, SW_RESTORE);
+    keybd_event(VK_MENU, (BYTE)MapVirtualKeyA(VK_MENU, 0), 0, 0);
+    keybd_event(VK_MENU, (BYTE)MapVirtualKeyA(VK_MENU, 0), KEYEVENTF_KEYUP, 0);
+    SetForegroundWindow(mf);
+    return GetForegroundWindow() == mf;
+}
+
+static void PostKey(HWND h, int vk, bool down, bool alt) {
+    UINT sc = MapVirtualKeyA(vk, 0);
+    LPARAM lp = 1 | (sc << 16) | (alt ? (1 << 29) : 0) | (down ? 0 : (3u << 30));
+    UINT msg = alt || vk == VK_MENU ? (down ? WM_SYSKEYDOWN : WM_SYSKEYUP) : (down ? WM_KEYDOWN : WM_KEYUP);
+    PostMessage(h, msg, vk, lp);
+}
+
+bool McpPressKeys(const std::string& keys, const McpForm* f, bool post, std::string& err, JVal& info) {
+    CMDIFrameWnd* mf = GetMainFrame();
+    if(!mf) {
+        err = "no main frame";
+        return false;
+    }
+    if(f) Activate(*f);
+    // the control with the focus inside 1C; else the active form (its view) or the main window
+    HWND target = GetFocus();
+    if(!target || (target != mf->m_hWnd && !IsChild(mf->m_hWnd, target))) {
+        CMDIChildWnd* ch = mf->MDIGetActive();
+        CView* v = ch ? ch->GetActiveView() : NULL;
+        target = v ? v->m_hWnd : ch ? ch->m_hWnd : mf->m_hWnd;
+        SetFocus(target);
+    }
+    // parse: combos separated by spaces, parts by '+': "Ctrl+H", "Ctrl+Shift+F5 Enter"
+    std::vector<McpKeyCombo> combos;
+    std::string s = keys + " ";
+    std::string cur;
+    for(size_t si = 0; si < s.size(); si++) {
+        if(s[si] != ' ' && s[si] != ',') { cur += s[si]; continue; }
+        if(cur.empty()) continue;
+        McpKeyCombo c = {false, false, false, 0};
+        size_t a = 0;
+        while(a <= cur.size()) {
+            size_t b = cur.find('+', a);
+            if(b == a && b + 1 == cur.size()) b = std::string::npos;  // "Ctrl++" = the plus key
+            std::string part = cur.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            std::string up;
+            for(size_t j = 0; j < part.size(); j++) up += (char)toupper((unsigned char)part[j]);
+            if(up == "CTRL" || up == "CONTROL") c.ctrl = true;
+            else if(up == "SHIFT") c.shift = true;
+            else if(up == "ALT") c.alt = true;
+            else if(up == "+") c.vk = VK_ADD;
+            else {
+                c.vk = KeyCode(part);
+                if(!c.vk) {
+                    err = "unknown key '" + part + "' (examples: Ctrl+H, F4, Ctrl+Shift+F5, Enter, Esc, Del, Up)";
+                    return false;
+                }
+            }
+            if(b == std::string::npos) break;
+            a = b + 1;
+        }
+        if(!c.vk) {
+            err = "no key in '" + cur + "'";
+            return false;
+        }
+        combos.push_back(c);
+        cur.erase();
+    }
+    if(combos.empty()) {
+        err = "keys are empty";
+        return false;
+    }
+    if(!post) {  // real input: 1C in front, the keys go through the system input queue
+        if(!BringToFront(mf->m_hWnd)) {
+            err = "1C could not be brought to the front (the desktop is locked or another window holds the focus); "
+                  "keys not sent. method=post sends them as window messages (form hotkeys only, no keyboard hooks)";
+            return false;
+        }
+        if(f) Activate(*f);
+        JVal sent = JVal::array();
+        for(size_t ci = 0; ci < combos.size(); ci++) {
+            const McpKeyCombo& c = combos[ci];
+            if(c.ctrl) InputKey(VK_CONTROL, true);
+            if(c.shift) InputKey(VK_SHIFT, true);
+            if(c.alt) InputKey(VK_MENU, true);
+            InputKey(c.vk, true);
+            InputKey(c.vk, false);
+            if(c.alt) InputKey(VK_MENU, false);
+            if(c.shift) InputKey(VK_SHIFT, false);
+            if(c.ctrl) InputKey(VK_CONTROL, false);
+            char b[64];
+            sprintf(b, "%s%s%svk%d", c.ctrl ? "Ctrl+" : "", c.shift ? "Shift+" : "", c.alt ? "Alt+" : "", c.vk);
+            sent.push(JVal::string(b));
+        }
+        info.set("method", JVal::string("input"));
+        info.set("sent", sent);
+        return true;
+    }
+    HWND kw = KeyWnd();
+    GetKeyboardState(g_keyState);
+    BYTE st[256];
+    memcpy(st, g_keyState, 256);
+    JVal sent = JVal::array();
+    for(size_t ci = 0; ci < combos.size(); ci++) {
+        const McpKeyCombo& c = combos[ci];
+        // the state while this combo is handled: one state for all combos (they run after this call returns)
+        if(c.ctrl) st[VK_CONTROL] = st[VK_LCONTROL] = 0x80;
+        if(c.shift) st[VK_SHIFT] = st[VK_LSHIFT] = 0x80;
+        if(c.alt) st[VK_MENU] = st[VK_LMENU] = 0x80;
+        if(c.ctrl) PostKey(target, VK_CONTROL, true, false);
+        if(c.shift) PostKey(target, VK_SHIFT, true, false);
+        if(c.alt) PostKey(target, VK_MENU, true, true);
+        PostKey(target, c.vk, true, c.alt);
+        PostKey(target, c.vk, false, c.alt);
+        if(c.alt) PostKey(target, VK_MENU, false, true);
+        if(c.shift) PostKey(target, VK_SHIFT, false, false);
+        if(c.ctrl) PostKey(target, VK_CONTROL, false, false);
+        char b[64];
+        sprintf(b, "%s%s%svk%d", c.ctrl ? "Ctrl+" : "", c.shift ? "Shift+" : "", c.alt ? "Alt+" : "", c.vk);
+        sent.push(JVal::string(b));
+    }
+    SetKeyboardState(st);
+    if(kw) PostMessage(kw, WM_MCP_KEYS_DONE, 0, 0);
+    char hb[32];
+    sprintf(hb, "0x%08lX", (unsigned long)target);
+    info.set("method", JVal::string("post"));
+    info.set("target_hwnd", JVal::string(hb));
+    char cls[64] = "";
+    GetClassNameA(target, cls, sizeof(cls));
+    info.set("target_class", JVal::string(cls));
+    info.set("sent", sent);
+    return true;
+}
+
 // ---------------------------------------------------------------- table documents (moxel)
 static bool IsClass(CObject* o, const char* name) {
     for(CRuntimeClass* rc = o ? o->GetRuntimeClass() : NULL; rc;) {

@@ -775,7 +775,7 @@ JVal McpServer::Dispatch(const JVal& msg, const McpReqCtx& ctx, std::string* new
 
 // tools that act in 1C: the agent must say what the action is for (shown to the user)
 bool McpSayRequired(const std::string& name) {
-    return name == "eval" || name == "run_code" || name == "press_button" || name == "system_command" ||
+    return name == "eval" || name == "run_code" || name == "press_button" || name == "system_command" || name == "press_keys" ||
            name == "call_form_procedure" || name == "set_value" || name == "open_object" || name == "close_form";
 }
 
@@ -950,6 +950,19 @@ JVal McpServer::ToolsList() {
                        "Runs a 1C menu/toolbar command for the active window. Codes: docs/system_commands.md "
                        "(or ui_find). May open a window: check forms, status.",
                        p, "code,say", false));
+
+        p = JVal::object();
+        p.set("keys", Prop("string", "Keys like a user types them: Ctrl+H, F4, Ctrl+Shift+F5, Alt+X, Enter, Esc, Del, Up; "
+                                     "several combos separated by spaces."));
+        p.set("form", Prop("string", "Activate this form first (keys go to the active form, its focused field)."));
+        p.set("method", Prop("string", "input (default): real keystrokes, 1C comes to the front - keyboard hooks such as "
+                                       "ПриНажатииКнопкиКлавиатуры see them; post: window messages to the focused field, "
+                                       "1C stays where it is, hooks do not see them."));
+        AddWaitProps(p);
+        list.push(Tool("press_keys", "Нажать клавиши",
+                       "Presses keys in the active 1C form as the user would: form hotkeys and the handler "
+                       "ПриНажатииКнопкиКлавиатуры run (e.g. Ctrl+H on a catalog item card). May open a window: check forms.",
+                       p, "keys,say", false));
     }
 
     p = JVal::object();
@@ -1087,7 +1100,7 @@ JVal McpServer::CallTool(const std::string& name, const JVal& args, bool& isErro
     } else if(name == "eval" || name == "run_code") {
         if(!m_cfg.allowCode) { isError = true; text = "выполнение кода запрещено в настройках компоненты"; }
         else text = Run1C(name, args, isError, pending);
-    } else if(name == "press_button" || name == "system_command" || name == "call_form_procedure" ||
+    } else if(name == "press_button" || name == "system_command" || name == "press_keys" || name == "call_form_procedure" ||
               name == "open_object" || name == "set_value" || name == "close_form") {
         // a button formula or a command can do anything a user can: same switch as code
         if(!m_cfg.allowCode) { isError = true; text = "нажатие кнопок и команды запрещены в настройках компоненты"; }
