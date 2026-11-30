@@ -1171,6 +1171,16 @@ static UINT g_initTimer = 0;
 static VOID CALLBACK InitTimerProc(HWND, UINT, UINT, DWORD) {
     KillTimer(NULL, g_initTimer);
     g_initTimer = 0;
+    // A modal window of 1C is open (e.g. Сервис -> Параметры opened while the component was loading): touch nothing
+    // until it is closed - running 1C code / adding windows / the options page then crashed 1C in frame.dll when
+    // that window was closed. Check again every 0.5 s.
+    {
+        CWnd* mw = AfxGetMainWnd();
+        if(mw && IsWindow(mw->m_hWnd) && !IsWindowEnabled(mw->m_hWnd)) {
+            g_initTimer = SetTimer(NULL, 0, 500, InitTimerProc);
+            return;
+        }
+    }
     SettingsDir();  // the user folder first: the trace file lives there
 #ifdef MCP_TRACE
     McpTrace("ТРАССИРОЧНАЯ сборка %s: запуск компоненты, регистрация страницы настроек", MCP_VERSION);
