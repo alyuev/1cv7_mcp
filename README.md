@@ -26,7 +26,7 @@ claude mcp add --transport http 1c http://127.0.0.1:8777/mcp --header "Authoriza
 | | |
 |---|---|
 | Формы | `forms`, `form_controls`, `press_button`, `set_value`, `call_form_procedure`, `read_table` |
-| Меню и интерфейс | `ui_find`, `show_menu`, `system_command`, `highlight`, `caption` |
+| Меню и интерфейс | `ui_find`, `show_menu`, `system_command`, `press_keys`, `highlight`, `caption` |
 | Данные | `metadata`, `object_id`, `open_object` |
 | Код | `eval`, `run_code`, `read_messages`, `read_log` |
 | Состояние | `status`, `screen`, `dialog_button`, `get_task` |
