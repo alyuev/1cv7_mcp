@@ -118,6 +118,7 @@ class CMcpOptPage : public IPropertyPage {
         }
         MoveWindow(m_hwnd, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top, TRUE);
         m_nDots = 0;
+        CreateTips();
         Fill();
         SetTimer(m_hwnd, STATUS_TIMER, 1000, NULL);
         McpTrace("Страница: Activate выполнен, окно=0x%08lX", (DWORD)m_hwnd);
@@ -303,13 +304,12 @@ class CMcpOptPage : public IPropertyPage {
         CString st;
         McpSettings run;
         if(McpRunningSettings(run)) {
-            st.Format("Работает: %s\r\nЗапросов обработано: %ld", (LPCSTR)McpServerUrl(), McpServerRequests());
+            st = "Работает: " + McpServerUrl();
             CString diff = RunDiff(run);
             if(!diff.IsEmpty())
-                st += "\r\nЗапущен с другими параметрами (из кода 1С): " + diff +
-                      ". Настройки этой страницы применятся при перезапуске.";
+                st += "\r\nЗапущен из кода 1С с другими параметрами: " + diff;
         } else
-            st = "Сервер остановлен.";
+            st = "Сервер остановлен";
         if(!m_lastErr.IsEmpty()) st += "\r\nОшибка: " + m_lastErr;
         char old[1024];
         GetDlgItemTextA(m_hwnd, IDC_STATUS, old, sizeof(old));
@@ -340,15 +340,57 @@ class CMcpOptPage : public IPropertyPage {
         }
         return d;
     }
-    // Command for the server that answers right now; when stopped - for the settings on screen.
-    CString ClaudeCommand() {
+    // Text for an AI agent / MCP client: the address and the token of the server that answers right now (when stopped -
+    // of the settings on screen), the command for Claude Code and the JSON block most MCP clients take
+    // (Claude Desktop, Cursor, Windsurf, VS Code...).
+    CString AgentText() {
         McpSettings s;
         if(!McpRunningSettings(s)) Read(s);
         CString host = s.addr == "0.0.0.0" ? CString("127.0.0.1") : s.addr;
-        CString cmd;
-        cmd.Format("claude mcp add --transport http %s http://%s:%d/mcp", (LPCSTR)McpServerName(), (LPCSTR)host, s.port);
-        cmd += " --header \"Authorization: Bearer " + s.token + "\"";
-        return cmd;
+        CString url, name = McpServerName(), t;
+        url.Format("http://%s:%d/mcp", (LPCSTR)host, s.port);
+        t = "MCP-сервер 1С (Streamable HTTP): " + url + "\r\n";
+        t += "Заголовок: Authorization: Bearer " + s.token + "\r\n\r\n";
+        t += "Claude Code:\r\nclaude mcp add --transport http " + name + " " + url + " --header \"Authorization: Bearer " +
+             s.token + "\"\r\n\r\n";
+        t += "Настройка для других MCP-клиентов (mcpServers):\r\n";
+        t += "{\"mcpServers\": {\"" + name + "\": {\"type\": \"http\", \"url\": \"" + url +
+             "\", \"headers\": {\"Authorization\": \"Bearer " + s.token + "\"}}}}\r\n";
+        return t;
+    }
+    // tooltips of the buttons (TTF_SUBCLASS: the tooltip watches the mouse itself)
+    void AddTip(HWND tip, int id, const char* text) {
+        HWND c = GetDlgItem(m_hwnd, id);
+        if(!c) return;
+        TOOLINFOA ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.cbSize = sizeof(ti);
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = m_hwnd;
+        ti.uId = (UINT)c;
+        ti.lpszText = (LPSTR)text;
+        SendMessageA(tip, TTM_ADDTOOLA, 0, (LPARAM)&ti);
+    }
+    void CreateTips() {
+        HWND tip = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                   CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, m_hwnd, NULL, g_hInstDll, NULL);
+        if(!tip) return;
+        SendMessageA(tip, TTM_SETMAXTIPWIDTH, 0, 320);
+        SendMessageA(tip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 15000);
+        AddTip(tip, IDC_COPYCMD,
+               "Копирует в буфер обмена всё, что нужно ИИ-агенту для подключения к этой базе: адрес сервера, токен, "
+               "команду для Claude Code и настройку для других MCP-клиентов (Claude Desktop, Cursor, VS Code и др.). "
+               "Можно вставить агенту прямо в чат.");
+        AddTip(tip, IDC_GEN, "Создать новый токен. Старый перестанет работать после «Применить»: агентам нужно будет "
+                             "передать новый.");
+        AddTip(tip, IDC_STARTSTOP, "Запустить или остановить MCP-сервер в этом сеансе 1С.");
+        AddTip(tip, IDC_TOKEN, "Секрет для подключения агента к серверу. Его можно выделить и скопировать.");
+        AddTip(tip, IDC_LOGBROWSE, "Выбрать файл журнала вызовов.");
+#ifdef IDC_B_NEWKEY
+        AddTip(tip, IDC_B_NEWKEY, "Создать новый ключ базы: брокер увидит её как новую заявку, администратор "
+                                  "должен будет подтвердить её снова (по новому коду).");
+        AddTip(tip, IDC_B_ENABLED, "База сама подключается к брокеру по этому адресу (входящие порты не нужны).");
+#endif
     }
     void OnCommand(int id, int code) {
         switch(id) {
@@ -406,7 +448,7 @@ class CMcpOptPage : public IPropertyPage {
                 break;
             }
             case IDC_COPYCMD:
-                CopyToClipboard(m_hwnd, ClaudeCommand());
+                CopyToClipboard(m_hwnd, AgentText());
                 break;
             case IDC_STARTSTOP:
                 m_lastErr.Empty();
