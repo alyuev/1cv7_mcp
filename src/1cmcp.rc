@@ -70,7 +70,8 @@ BEGIN
     LTEXT           "Файл журнала вызовов (пользователь, сеанс, параметры). Пусто - SYSLOG\\1cmcp.log базы; можно папку.",
                     -1,10,174,240,16
     GROUPBOX        "Состояние",-1,4,195,254,76
-    LTEXT           "",IDC_STATUS,10,206,240,40
+    CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW,10,207,8,8
+    LTEXT           "",IDC_STATUS,22,206,228,40
     PUSHBUTTON      "Запустить",IDC_STARTSTOP,10,251,62,14
     PUSHBUTTON      "Копировать команду для Claude Code",IDC_COPYCMD,78,251,136,14
     LTEXT           "",IDC_INIPATH,6,275,252,30

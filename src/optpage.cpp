@@ -16,6 +16,11 @@
 // {6E1C3A1D-9B7F-4C1E-A6B2-1C0D0E0F4D50}
 static const GUID GUID_McpPage = {0x6e1c3a1d, 0x9b7f, 0x4c1e, {0xa6, 0xb2, 0x1c, 0x0d, 0x0e, 0x0f, 0x4d, 0x50}};
 #define STATUS_TIMER 1
+// colours of the status dots
+#define DOT_OK RGB(30, 160, 70)     // works / connected
+#define DOT_WARN RGB(235, 130, 0)   // error, no link, waiting
+#define DOT_BAD RGB(210, 40, 40)    // blocked
+#define DOT_OFF RGB(160, 160, 160)  // off / stopped
 #define DEMO_NOTICE_TIMER 2  // ends the badge/banner example
 #define DEMO_EXIT_TIMER 3    // shows the exit card example after the click has been handled
 
@@ -34,7 +39,8 @@ static void CopyToClipboard(HWND owner, const CString& text) {
 class CMcpOptPage : public IPropertyPage {
   public:
     CMcpOptPage()
-        : m_ref(1), m_site(NULL), m_hwnd(NULL), m_dirty(FALSE), m_filling(FALSE), m_noticeDemo(FALSE), m_exitDemo(FALSE) {}
+        : m_ref(1), m_site(NULL), m_hwnd(NULL), m_dirty(FALSE), m_filling(FALSE), m_noticeDemo(FALSE), m_exitDemo(FALSE),
+          m_nDots(0) {}
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppv) {
@@ -111,6 +117,7 @@ class CMcpOptPage : public IPropertyPage {
             return E_FAIL;
         }
         MoveWindow(m_hwnd, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top, TRUE);
+        m_nDots = 0;
         Fill();
         SetTimer(m_hwnd, STATUS_TIMER, 1000, NULL);
         McpTrace("Страница: Activate выполнен, окно=0x%08lX", (DWORD)m_hwnd);
@@ -257,8 +264,42 @@ class CMcpOptPage : public IPropertyPage {
         m_dirty = TRUE;
         if(m_site) m_site->OnStatusChange(PROPPAGESTATUS_DIRTY);
     }
+    // colour of a status dot; the control is redrawn only when the colour changes
+    void SetDot(int id, COLORREF c) {
+        int i;
+        for(i = 0; i < m_nDots && m_dots[i].id != id; i++)
+            ;
+        if(i == m_nDots) {
+            if(m_nDots >= (int)(sizeof(m_dots) / sizeof(m_dots[0]))) return;
+            m_dots[m_nDots].id = id;
+            m_dots[m_nDots].color = (COLORREF)-1;
+            m_nDots++;
+        }
+        if(m_dots[i].color == c) return;
+        m_dots[i].color = c;
+        HWND h = GetDlgItem(m_hwnd, id);
+        if(h) InvalidateRect(h, NULL, TRUE);
+    }
+    void DrawDot(const DRAWITEMSTRUCT* d) {
+        COLORREF c = DOT_OFF;
+        for(int i = 0; i < m_nDots; i++)
+            if(m_dots[i].id == (int)d->CtlID) c = m_dots[i].color;
+        RECT r = d->rcItem;
+        FillRect(d->hDC, &r, GetSysColorBrush(COLOR_BTNFACE));
+        int sz = r.right - r.left < r.bottom - r.top ? r.right - r.left : r.bottom - r.top;
+        HBRUSH b = CreateSolidBrush(c);
+        HPEN p = CreatePen(PS_SOLID, 1, RGB(GetRValue(c) * 2 / 3, GetGValue(c) * 2 / 3, GetBValue(c) * 2 / 3));
+        HGDIOBJ ob = SelectObject(d->hDC, b), op = SelectObject(d->hDC, p);
+        Ellipse(d->hDC, r.left, r.top, r.left + sz, r.top + sz);
+        SelectObject(d->hDC, ob);
+        SelectObject(d->hDC, op);
+        DeleteObject(b);
+        DeleteObject(p);
+    }
     void UpdateStatus() {
         if(!m_hwnd) return;
+        SetDot(IDC_DOT_SERVER, McpServerRunning() ? (m_lastErr.IsEmpty() ? DOT_OK : DOT_WARN)
+                                                  : (m_lastErr.IsEmpty() ? DOT_OFF : DOT_WARN));
         CString st;
         McpSettings run;
         if(McpRunningSettings(run)) {
@@ -465,6 +506,12 @@ class CMcpOptPage : public IPropertyPage {
             case WM_COMMAND:
                 if(self) self->OnCommand(LOWORD(wp), HIWORD(wp));
                 return TRUE;
+            case WM_DRAWITEM:
+                if(self && lp) {
+                    self->DrawDot((const DRAWITEMSTRUCT*)lp);
+                    return TRUE;
+                }
+                return FALSE;
             case WM_TIMER:
                 if(self && wp == STATUS_TIMER) self->UpdateStatus();
                 if(self && wp == DEMO_NOTICE_TIMER) {
@@ -487,6 +534,12 @@ class CMcpOptPage : public IPropertyPage {
     BOOL m_filling;
     CString m_lastErr;
     BOOL m_noticeDemo, m_exitDemo;
+    struct Dot {
+        int id;
+        COLORREF color;
+    };
+    Dot m_dots[4];
+    int m_nDots;
 };
 
 static CMcpOptPage g_page;
