@@ -311,12 +311,13 @@ class CMcpOptPage : public IPropertyPage {
         {
             McpBrokerSettings b;
             McpLoadBroker(b);
-            if(b.enabled || McpBrokerCalls() > 0) {
-                CString n;
-                n.Format(" (запросов: %ld)", McpBrokerCalls());
-                st += "\r\nБрокер: " + McpBrokerStatus() + n;
-                if(!m_brokerErr.IsEmpty()) st += " - " + m_brokerErr;
-            }
+            CString link = McpBrokerLinkText(), reg = McpBrokerRegText();
+            if(!m_brokerErr.IsEmpty()) link += " (" + m_brokerErr + ")";
+            char cur2[1024];
+            GetDlgItemTextA(m_hwnd, IDC_B_LINK, cur2, sizeof(cur2));
+            if(link != cur2) SetDlgItemTextA(m_hwnd, IDC_B_LINK, link);
+            GetDlgItemTextA(m_hwnd, IDC_B_REG, cur2, sizeof(cur2));
+            if(reg != cur2) SetDlgItemTextA(m_hwnd, IDC_B_REG, reg);
             char cur[64];
             GetDlgItemTextA(m_hwnd, IDC_B_CODE, cur, sizeof(cur));
             if(b.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);  // appears after the first connection

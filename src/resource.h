@@ -28,3 +28,5 @@
 #define IDC_B_CODE 3204
 #define IDC_B_NEWKEY 3205
 #define IDC_B_STATUS 3206
+#define IDC_B_LINK 3207
+#define IDC_B_REG 3208

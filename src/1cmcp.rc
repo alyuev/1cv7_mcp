@@ -37,7 +37,7 @@ END
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 #pragma code_page(1251)
 
-IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 371
+IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 401
 STYLE DS_CONTROL | DS_3DLOOK | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
@@ -73,7 +73,7 @@ BEGIN
     LTEXT           "",IDC_STATUS,10,206,240,40
     PUSHBUTTON      "Запустить",IDC_STARTSTOP,10,251,62,14
     PUSHBUTTON      "Копировать команду для Claude Code",IDC_COPYCMD,78,251,136,14
-    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,275,254,58
+    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,275,254,88
     CONTROL         "Подключаться к MCP-брокеру",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,287,240,10
     LTEXT           "Адрес:",-1,10,302,30,8
     EDITTEXT        IDC_B_URL,44,300,206,12,ES_AUTOHSCROLL
@@ -82,7 +82,9 @@ BEGIN
     LTEXT           "Код:",-1,124,318,18,8
     LTEXT           "",IDC_B_CODE,144,318,52,8
     PUSHBUTTON      "Новый ключ",IDC_B_NEWKEY,200,315,50,14
-    LTEXT           "",IDC_INIPATH,6,337,252,30
+    LTEXT           "",IDC_B_LINK,10,334,244,10
+    LTEXT           "",IDC_B_REG,10,346,244,10
+    LTEXT           "",IDC_INIPATH,6,367,252,30
 END
 
 // code of the MCP tool "metadata" (1C 7.7 module text, CP1251)

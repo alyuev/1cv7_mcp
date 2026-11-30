@@ -15,7 +15,7 @@
 #define RU_BLOCK "\xD0\x97\xD0\xB0\xD0\xB1\xD0\xBB\xD0\xBE\xD0\xBA\xD0\xB8\xD1\x80\xD0\xBE\xD0\xB2\xD0\xB0\xD0\xBD\xD0\xBE \xD0\xB0\xD0\xB4\xD0\xBC\xD0\xB8\xD0\xBD\xD0\xB8\xD1\x81\xD1\x82\xD1\x80\xD0\xB0\xD1\x82\xD0\xBE\xD1\x80\xD0\xBE\xD0\xBC \xD0\xB1\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB5\xD1\x80\xD0\xB0"  // Заблокировано администратором брокера
 
 McpBroker::McpBroker()
-    : m_server(NULL), m_thread(NULL), m_stop(NULL), m_state(MCPB_OFF), m_calls(0), m_inet(NULL), m_port(0), m_https(true) {
+    : m_server(NULL), m_thread(NULL), m_stop(NULL), m_state(MCPB_OFF), m_calls(0), m_linkOk(0), m_reg(REG_UNKNOWN), m_lastAnswer(0), m_inet(NULL), m_port(0), m_https(true) {
     InitializeCriticalSection(&m_cs);
 }
 
@@ -60,6 +60,10 @@ bool McpBroker::Start(const McpBrokerConfig& cfg, McpServer* server) {
     }
     m_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
     InterlockedExchange(&m_state, MCPB_CONNECTING);
+    InterlockedExchange(&m_linkOk, 0);
+    InterlockedExchange(&m_reg, REG_UNKNOWN);
+    InterlockedExchange(&m_lastAnswer, 0);
+    SetError(std::string());
     unsigned tid;
     m_thread = (HANDLE)_beginthreadex(NULL, 0, Thread, this, 0, &tid);
     return m_thread != NULL;
@@ -84,6 +88,19 @@ void McpBroker::SetError(const std::string& e) {
     EnterCriticalSection(&m_cs);
     m_err = e;
     LeaveCriticalSection(&m_cs);
+}
+
+long McpBroker::SecondsSinceAnswer() const {
+    DWORD t = (DWORD)m_lastAnswer;
+    if(!t) return -1;
+    return (long)((GetTickCount() - t) / 1000);
+}
+
+std::string McpBroker::LastError() {
+    EnterCriticalSection(&m_cs);
+    std::string e = m_err;
+    LeaveCriticalSection(&m_cs);
+    return e;
 }
 
 std::string McpBroker::BaseName() {
@@ -143,6 +160,13 @@ int McpBroker::Http(const char* verb, const std::string& path, const std::string
     }
     InternetCloseHandle(req);
     InternetCloseHandle(con);
+    if(status > 0) {  // the broker answered: the link works, whatever the answer was
+        InterlockedExchange(&m_lastAnswer, (LONG)(GetTickCount() | 1));
+        InterlockedExchange(&m_linkOk, 1);
+    } else if(m_inet) {
+        InterlockedExchange(&m_linkOk, 0);
+        SetError(err);
+    }
     return status;
 }
 
@@ -192,9 +216,13 @@ void McpBroker::Run() {
             m_name = v.get("name").asStr();
             m_err.erase();
             LeaveCriticalSection(&m_cs);
+            std::string rs = v.get("status").asStr();
+            InterlockedExchange(&m_reg, rs == "active" ? REG_ACTIVE : rs == "pending" ? REG_PENDING
+                                        : rs == "blocked" ? REG_BLOCKED : REG_UNKNOWN);
             registered = true;
         }
         int st = Http("GET", "/agent/poll", std::string(), resp, err, 40000);
+        if(st == 204 || st == 200) InterlockedExchange(&m_reg, REG_ACTIVE);
         if(st == 204) { InterlockedExchange(&m_state, MCPB_ONLINE); wait = 0; continue; }
         if(st == 200) {
             InterlockedExchange(&m_state, MCPB_ONLINE);
@@ -212,9 +240,19 @@ void McpBroker::Run() {
             continue;
         }
         std::string s = StatusOf(resp);
-        if(st == 401) { registered = false; wait = 2000; continue; }        // the broker forgot us: register again
-        if(st == 403 && s == "pending") { InterlockedExchange(&m_state, MCPB_PENDING); wait = 5000; continue; }
-        if(st == 403) { InterlockedExchange(&m_state, MCPB_BLOCKED); wait = 30000; continue; }
+        if(st == 401) { registered = false; InterlockedExchange(&m_reg, REG_UNKNOWN); wait = 2000; continue; }        // the broker forgot us: register again
+        if(st == 403 && s == "pending") {
+            InterlockedExchange(&m_state, MCPB_PENDING);
+            InterlockedExchange(&m_reg, REG_PENDING);
+            wait = 5000;
+            continue;
+        }
+        if(st == 403) {
+            InterlockedExchange(&m_state, MCPB_BLOCKED);
+            InterlockedExchange(&m_reg, REG_BLOCKED);
+            wait = 30000;
+            continue;
+        }
         InterlockedExchange(&m_state, MCPB_CONNECTING);
         if(st) { char b[32]; sprintf(b, "HTTP %d", st); err = b; }
         SetError(err);

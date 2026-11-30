@@ -60,6 +60,8 @@ CString McpBrokerApply();                     // (re)connect per saved settings;
 void McpBrokerStop();
 CString McpBrokerStatus();
 long McpBrokerCalls();
+CString McpBrokerLinkText();  // "Связь с брокером: ..."
+CString McpBrokerRegText();   // "Регистрация: ..."
 
 // implemented in optpage.cpp
 void McpRegisterOptionsPage();

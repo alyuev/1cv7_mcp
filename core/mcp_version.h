@@ -4,8 +4,8 @@
 #ifndef MCP_VERSION_H
 #define MCP_VERSION_H
 
-#define MCP_VERSION "0.11.0"
-#define MCP_VERSION_FULL "0.11.0.1"
-#define MCP_VERSION_RC 0, 11, 0, 1
+#define MCP_VERSION "0.11.1"
+#define MCP_VERSION_FULL "0.11.1.1"
+#define MCP_VERSION_RC 0, 11, 1, 1
 
 #endif

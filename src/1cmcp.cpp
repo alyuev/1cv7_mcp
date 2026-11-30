@@ -1259,6 +1259,67 @@ CString McpBrokerStatus() {
 
 long McpBrokerCalls() { return g_broker ? g_broker->Calls() : 0; }
 
+// WinINet error number in "connect error 12029" / "send error 12007" -> words for the user
+static CString NetErrorText(const std::string& e) {
+    size_t sp = e.find_last_of(' ');
+    long code = sp == std::string::npos ? 0 : atol(e.c_str() + sp + 1);
+    switch(code) {
+        case 12007: return "адрес брокера не найден (DNS)";
+        case 12029: return "не удалось подключиться к брокеру (сервер недоступен или порт закрыт)";
+        case 12002: return "брокер не ответил вовремя";
+        case 12030: case 12031: return "соединение с брокером оборвалось";
+        case 12157: case 12175: case 12045: case 12038: case 12037: case 12044:
+            return "ошибка защищённого соединения (TLS/сертификат) - на старой Windows нужны обновления TLS 1.2 и корневых сертификатов";
+    }
+    return e.empty() ? CString("нет ответа") : CString(e.c_str());
+}
+
+// "Связь с брокером: ..." line
+CString McpBrokerLinkText() {
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    if(!b.enabled) return "Связь с брокером: выключено (флажок «Подключаться к MCP-брокеру»)";
+    if(!McpServerRunning()) return "Связь с брокером: нет - MCP-сервер в 1С остановлен";
+    if(!g_broker || !g_broker->IsRunning()) return "Связь с брокером: не запущена (нажмите «Применить»)";
+    long ago = g_broker->SecondsSinceAnswer();
+    CString t;
+    if(g_broker->LinkOk() && ago >= 0) {
+        // a poll waits up to 25 s for work: an answer within 45 s is a live link
+        if(ago < 45) {
+            t.Format("Связь с брокером: есть; запросов через брокер: %ld", McpBrokerCalls());
+            return t;
+        }
+        t.Format("Связь с брокером: есть, но брокер не отвечает уже %ld с", ago);
+        return t;
+    }
+    t = "Связь с брокером: НЕТ - " + NetErrorText(g_broker->LastError());
+    if(ago >= 0) {
+        CString w;
+        w.Format("; последний ответ %ld с назад", ago);
+        t += w;
+    }
+    return t + ". Повтор каждые 10 с";
+}
+
+// "Регистрация: ..." line
+CString McpBrokerRegText() {
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    if(!b.enabled || !g_broker || !g_broker->IsRunning()) return "Регистрация на брокере: -";
+    CString name = Utf8ToCp1251(g_broker->BaseName()).c_str();
+    CString t;
+    switch(g_broker->Reg()) {
+        case McpBroker::REG_PENDING:
+            return "Регистрация: ЖДЁТ подтверждения администратором брокера (сообщите ему код " + b.code + ")";
+        case McpBroker::REG_ACTIVE:
+            t.Format("Регистрация: подтверждена, имя на брокере «%s»", (LPCSTR)name);
+            return t;
+        case McpBroker::REG_BLOCKED:
+            return "Регистрация: ЗАБЛОКИРОВАНА администратором брокера";
+    }
+    return "Регистрация: неизвестна (нет ответа брокера)";
+}
+
 // Runs once in the 1C main thread right after the DLL is loaded (posted from DllMain):
 // adds the options page, creates the user's 1cmcp.ini with a fresh token, starts the server if asked.
 static UINT g_initTimer = 0;

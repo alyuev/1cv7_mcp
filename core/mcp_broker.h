@@ -41,6 +41,13 @@ class McpBroker {
     std::string BaseName();   // the name the broker gave the base
     long Calls() const { return m_calls; }
 
+    // Two separate things for the user: is there a link to the broker, and did the admin approve the base.
+    bool LinkOk() const { return m_linkOk != 0; }  // the last request got an HTTP answer
+    long SecondsSinceAnswer() const;               // -1 = no answer yet
+    enum { REG_UNKNOWN = 0, REG_PENDING, REG_ACTIVE, REG_BLOCKED };
+    int Reg() const { return (int)m_reg; }         // what the broker said about this base
+    std::string LastError();                       // network/HTTP error of the last failed request (English)
+
   private:
     static unsigned __stdcall Thread(void* p);
     static unsigned __stdcall CallThread(void* p);
@@ -56,6 +63,9 @@ class McpBroker {
     HANDLE m_stop;  // event
     LONG m_state;
     LONG m_calls;
+    LONG m_linkOk;
+    LONG m_reg;
+    LONG m_lastAnswer;  // GetTickCount() of the last HTTP answer, 0 = none
     void* m_inet;   // HINTERNET
     CRITICAL_SECTION m_cs;
     std::string m_err, m_name;
