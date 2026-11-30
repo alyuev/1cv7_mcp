@@ -364,6 +364,21 @@ class CMcpOptPage : public IPropertyPage {
             int ls = McpBrokerLinkState(), rs = McpBrokerRegState();
             SetDot(IDC_DOT_LINK, linkC[ls >= 0 && ls <= 2 ? ls : 0]);
             SetDot(IDC_DOT_REG, regC[rs >= 0 && rs <= 3 ? rs : 0]);
+            {
+                BOOL regd = !b.key.IsEmpty();  // the key is made on the first registration
+                const char* cap = regd ? "Ïåğåğåãèñòğèğîâàòü" : "Çàğåãèñòğèğîâàòü";
+                char curb[64];
+                GetDlgItemTextA(m_hwnd, IDC_B_NEWKEY, curb, sizeof(curb));
+                if(strcmp(cap, curb) != 0) {
+                    SetDlgItemTextA(m_hwnd, IDC_B_NEWKEY, cap);
+                    m_tipReg = regd ? "Çàğåãèñòğèğîâàòü áàçó íà áğîêåğå çàíîâî: êîìïîíåíòà ñîçäàñò íîâûé ñåêğåòíûé êëş÷ è "
+                                      "êîä ñîïğÿæåíèÿ, áğîêåğ óâèäèò íîâóş çàÿâêó, àäìèíèñòğàòîğ äîëæåí áóäåò ïîäòâåğäèòü "
+                                      "å¸ ñíîâà. Íóæíî, åñëè áàçó óäàëèëè íà áğîêåğå èëè êëş÷ ìîã ïîïàñòü ê ïîñòîğîííèì."
+                                    : "Îòïğàâèòü çàÿâêó íà áğîêåğ ïî óêàçàííîìó àäğåñó. Àäìèíèñòğàòîğ áğîêåğà ñâåğèò êîä "
+                                      "(îí ïîÿâèòñÿ â ñòğîêå «Ğåãèñòğàöèÿ») è ïîäòâåğäèò áàçó.";
+                    SetTipText(IDC_B_NEWKEY, m_tipReg);
+                }
+            }
             char cur[64];
             GetDlgItemTextA(m_hwnd, IDC_B_CODE, cur, sizeof(cur));
             if(b.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);  // appears after the first connection
@@ -454,6 +469,7 @@ class CMcpOptPage : public IPropertyPage {
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, m_hwnd, NULL, g_hInstDll, NULL);
         m_tip = tip;
         m_tipState.Empty();
+        SetDlgItemTextA(m_hwnd, IDC_B_NEWKEY, "");  // caption and tooltip are set by UpdateStatus from the state
         if(!tip) return;
         AddTip(tip, IDC_STATUS, "-");
         AddTip(tip, IDC_DOT_SERVER, "-");
@@ -468,9 +484,7 @@ class CMcpOptPage : public IPropertyPage {
         AddTip(tip, IDC_STARTSTOP, "Çàïóñòèòü èëè îñòàíîâèòü MCP-ñåğâåğ â ıòîì ñåàíñå 1Ñ.");
         AddTip(tip, IDC_LOGBROWSE, "Âûáğàòü ôàéë æóğíàëà âûçîâîâ.");
 #ifdef IDC_B_NEWKEY
-        AddTip(tip, IDC_B_NEWKEY, "Çàğåãèñòğèğîâàòü áàçó íà áğîêåğå çàíîâî: êîìïîíåíòà ñîçäàñò íîâûé ñåêğåòíûé êëş÷ "
-                                  "è êîä ñîïğÿæåíèÿ, áğîêåğ óâèäèò íîâóş çàÿâêó, àäìèíèñòğàòîğ äîëæåí áóäåò ïîäòâåğäèòü å¸ "
-                                  "ñíîâà. Íóæíî, åñëè áàçó óäàëèëè íà áğîêåğå èëè êëş÷ ìîã ïîïàñòü ê ïîñòîğîííèì.");
+        AddTip(tip, IDC_B_NEWKEY, "-");  // the text depends on the state, see UpdateStatus
         AddTip(tip, IDC_B_ENABLED, "Áàçà ñàìà ïîäêëş÷àåòñÿ ê áğîêåğó ïî ıòîìó àäğåñó (âõîäÿùèå ïîğòû íå íóæíû).");
 #endif
     }
@@ -503,7 +517,25 @@ class CMcpOptPage : public IPropertyPage {
             case IDC_B_ENABLED:
                 if(code == BN_CLICKED) SetDirty();
                 break;
-            case IDC_B_NEWKEY:
+            case IDC_B_NEWKEY: {
+                McpBrokerSettings cur;
+                McpLoadBroker(cur);
+                if(cur.key.IsEmpty()) {  // the first registration: what is on the screen + the flag, at once
+                    McpBrokerSettings b;
+                    McpLoadBroker(b);
+                    ReadBroker(b);
+                    if(b.url.IsEmpty()) {
+                        MessageBoxA(m_hwnd, "Óêàæèòå àäğåñ áğîêåğà â ïîëå «Ïîäêëş÷àòüñÿ ê:».", "MCP", MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(m_hwnd, IDC_B_URL));
+                        break;
+                    }
+                    b.enabled = TRUE;
+                    McpSaveBroker(b);
+                    m_brokerErr = McpBrokerApply();  // makes the key and the code, sends the request
+                    FillBroker();
+                    UpdateStatus();
+                    break;
+                }
                 if(MessageBoxA(m_hwnd,
                                "Çàğåãèñòğèğîâàòü áàçó íà áğîêåğå çàíîâî? Áğîêåğ óâèäèò å¸ êàê íîâóş çàÿâêó, "
                                "àäìèíèñòğàòîğó íóæíî áóäåò ïîäòâåğäèòü å¸ ñíîâà (ïî íîâîìó êîäó).",
@@ -517,6 +549,7 @@ class CMcpOptPage : public IPropertyPage {
                     UpdateStatus();
                 }
                 break;
+            }
             case IDC_LOGBROWSE: {
                 char cur[512];
                 GetDlgItemTextA(m_hwnd, IDC_LOGFILE, cur, sizeof(cur));
@@ -679,6 +712,7 @@ class CMcpOptPage : public IPropertyPage {
     CString m_brokerErr;
     BOOL m_noticeDemo, m_exitDemo;
     HWND m_tip;          // tooltips of the page
+    CString m_tipReg;    // tooltip of the register / re-register button
     CString m_tipState;  // the full state text shown in the tooltip of the state word
     struct Dot {
         int id;
