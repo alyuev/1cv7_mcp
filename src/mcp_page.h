@@ -61,7 +61,9 @@ void McpBrokerStop();
 CString McpBrokerStatus();
 long McpBrokerCalls();
 CString McpBrokerLinkText();  // "Связь с брокером: ..."
-CString McpBrokerRegText();   // "Регистрация: ..."
+CString McpBrokerRegText();
+int McpBrokerLinkState();  // 0 off, 1 ok, 2 no link
+int McpBrokerRegState();   // 0 -, 1 approved, 2 waiting, 3 blocked   // "Регистрация: ..."
 
 // implemented in optpage.cpp
 void McpRegisterOptionsPage();

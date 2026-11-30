@@ -63,7 +63,8 @@ BEGIN
     PUSHBUTTON      "...",IDC_LOGBROWSE,234,118,16,14
     LTEXT           "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку",-1,10,133,240,8
     GROUPBOX        "Состояние",-1,4,150,254,54
-    LTEXT           "",IDC_STATUS,10,161,240,24
+    CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW,10,162,8,8
+    LTEXT           "",IDC_STATUS,22,161,228,24
     PUSHBUTTON      "Запустить",IDC_STARTSTOP,10,186,62,14
     GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,208,254,70
     CONTROL         "Подключаться к:",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,221,74,10
@@ -73,8 +74,10 @@ BEGIN
     LTEXT           "Код:",-1,124,237,18,8
     LTEXT           "",IDC_B_CODE,144,237,52,8
     PUSHBUTTON      "Новый ключ",IDC_B_NEWKEY,200,234,50,14
-    LTEXT           "",IDC_B_LINK,10,252,244,10
-    LTEXT           "",IDC_B_REG,10,264,244,10
+    CONTROL         "",IDC_DOT_LINK,"Static",SS_OWNERDRAW,10,252,8,8
+    LTEXT           "",IDC_B_LINK,22,252,232,10
+    CONTROL         "",IDC_DOT_REG,"Static",SS_OWNERDRAW,10,264,8,8
+    LTEXT           "",IDC_B_REG,22,264,232,10
     LTEXT           "",IDC_INIPATH,6,282,252,18
 END
 

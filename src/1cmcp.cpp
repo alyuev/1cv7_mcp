@@ -1298,7 +1298,29 @@ CString McpBrokerLinkText() {
         w.Format("; последний ответ %ld с назад", ago);
         t += w;
     }
-    return t + ". Повтор каждые 10 с";
+    return t;  // retried every 10 s
+}
+
+// state of the broker for the colour dots: link 0 off, 1 ok, 2 no link; registration 0 -, 1 approved, 2 waiting, 3 blocked
+int McpBrokerLinkState() {
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    if(!b.enabled) return 0;
+    if(!McpServerRunning() || !g_broker || !g_broker->IsRunning()) return 2;
+    long ago = g_broker->SecondsSinceAnswer();
+    return g_broker->LinkOk() && ago >= 0 && ago < 45 ? 1 : 2;
+}
+
+int McpBrokerRegState() {
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    if(!b.enabled || !g_broker || !g_broker->IsRunning()) return 0;
+    switch(g_broker->Reg()) {
+        case McpBroker::REG_ACTIVE: return 1;
+        case McpBroker::REG_PENDING: return 2;
+        case McpBroker::REG_BLOCKED: return 3;
+    }
+    return 0;
 }
 
 // "Регистрация: ..." line

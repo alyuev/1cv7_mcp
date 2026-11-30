@@ -30,3 +30,6 @@
 #define IDC_B_STATUS 3206
 #define IDC_B_LINK 3207
 #define IDC_B_REG 3208
+#define IDC_DOT_SERVER 3121
+#define IDC_DOT_LINK 3209
+#define IDC_DOT_REG 3210
