@@ -608,7 +608,7 @@ static VOID CALLBACK WatchTimerProc(HWND, UINT, UINT, DWORD) {
 // crashed 1C in frame.dll when that window was closed (component loaded while the user had the options open).
 static BOOL OptionsWindowOpen(CAppFrame* app) {
     HWND site = app->m_OlePropertyPageSite.m_hWnd;
-    if(site && IsWindow(site)) return TRUE;
+    if(site && IsWindow(site) && IsWindowVisible(site)) return TRUE;  // 1C hides the window on close, keeps it
     HWND h = NULL;
     while((h = FindWindowExA(NULL, h, "#32770", NULL)) != NULL) {
         DWORD pid = 0;
