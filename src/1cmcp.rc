@@ -37,46 +37,46 @@ END
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 #pragma code_page(1251)
 
-IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 260
+IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 240
 STYLE DS_CONTROL | DS_3DLOOK | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
-    GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,160
+    GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,140
     LTEXT           "Адрес:",-1,10,17,24,8
-    EDITTEXT        IDC_ADDR,36,15,140,12,ES_AUTOHSCROLL
-    LTEXT           "Порт:",-1,182,17,20,8
-    EDITTEXT        IDC_PORT,204,15,46,12,ES_AUTOHSCROLL | ES_NUMBER
+    EDITTEXT        IDC_ADDR,36,15,62,12,ES_AUTOHSCROLL
+    LTEXT           "Порт:",-1,104,17,20,8
+    EDITTEXT        IDC_PORT,126,15,30,12,ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW | SS_NOTIFY,164,17,8,8
+    LTEXT           "",IDC_STATUS,175,17,36,8,SS_NOTIFY
+    PUSHBUTTON      "Запустить",IDC_STARTSTOP,210,14,44,14
     LTEXT           "Токен:",-1,10,33,24,8
-    EDITTEXT        IDC_TOKEN,36,31,214,12,ES_AUTOHSCROLL
+    EDITTEXT        IDC_TOKEN,36,31,218,12,ES_AUTOHSCROLL
     PUSHBUTTON      "Новый токен",IDC_GEN,36,47,60,14
     PUSHBUTTON      "Скопировать для ИИ-агента",IDC_COPYCMD,100,47,110,14
-    CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW,10,67,8,8
-    LTEXT           "",IDC_STATUS,22,66,172,18
-    PUSHBUTTON      "Запустить",IDC_STARTSTOP,200,64,50,14
-    CONTROL         "Выполнять код 1С агентом",IDC_ALLOWCODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,88,118,10
-    CONTROL         "Запускать при загрузке",IDC_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,100,118,10
-    CONTROL         "Вопрос перед закрытием 1С",IDC_CONFIRMEXIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,112,118,10
-    CONTROL         "Подсветка действий на формах",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,88,122,10
-    CONTROL         "Окно действий ИИ",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,100,122,10
-    CONTROL         "Значок ИИ у панелей кнопок",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,112,122,10
-    CONTROL         "Плашка с текущим действием",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,124,122,10
-    LTEXT           "Журнал:",IDC_LOGLABEL,10,141,28,8
-    EDITTEXT        IDC_LOGFILE,40,139,192,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "...",IDC_LOGBROWSE,234,138,16,14
-    LTEXT           "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку",-1,10,153,240,8
-    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,166,254,70
-    CONTROL         "Подключаться к:",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,179,74,10
-    EDITTEXT        IDC_B_URL,86,178,164,12,ES_AUTOHSCROLL
-    LTEXT           "Имя базы:",-1,10,195,36,8
-    EDITTEXT        IDC_B_NAME,48,193,70,12,ES_AUTOHSCROLL
-    LTEXT           "Код:",-1,124,195,18,8
-    LTEXT           "",IDC_B_CODE,144,195,52,8
-    PUSHBUTTON      "Новый ключ",IDC_B_NEWKEY,200,192,50,14
-    CONTROL         "",IDC_DOT_LINK,"Static",SS_OWNERDRAW,10,210,8,8
-    LTEXT           "",IDC_B_LINK,22,210,232,10
-    CONTROL         "",IDC_DOT_REG,"Static",SS_OWNERDRAW,10,222,8,8
-    LTEXT           "",IDC_B_REG,22,222,232,10
-    LTEXT           "",IDC_INIPATH,6,240,252,18
+    CONTROL         "Выполнять код 1С агентом",IDC_ALLOWCODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,67,118,10
+    CONTROL         "Запускать при загрузке",IDC_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,79,118,10
+    CONTROL         "Вопрос перед закрытием 1С",IDC_CONFIRMEXIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,91,118,10
+    CONTROL         "Подсветка действий на формах",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,67,122,10
+    CONTROL         "Окно действий ИИ",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,79,122,10
+    CONTROL         "Значок ИИ у панелей кнопок",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,91,122,10
+    CONTROL         "Плашка с текущим действием",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,103,122,10
+    LTEXT           "Журнал:",IDC_LOGLABEL,10,120,28,8
+    EDITTEXT        IDC_LOGFILE,40,118,192,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "...",IDC_LOGBROWSE,234,117,16,14
+    LTEXT           "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку",-1,10,132,240,8
+    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,146,254,70
+    CONTROL         "Подключаться к:",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,159,74,10
+    EDITTEXT        IDC_B_URL,86,158,164,12,ES_AUTOHSCROLL
+    LTEXT           "Имя базы:",-1,10,175,36,8
+    EDITTEXT        IDC_B_NAME,48,173,70,12,ES_AUTOHSCROLL
+    LTEXT           "Код:",-1,124,175,18,8
+    LTEXT           "",IDC_B_CODE,144,175,52,8
+    PUSHBUTTON      "Новый ключ",IDC_B_NEWKEY,200,172,50,14
+    CONTROL         "",IDC_DOT_LINK,"Static",SS_OWNERDRAW,10,190,8,8
+    LTEXT           "",IDC_B_LINK,22,190,232,10
+    CONTROL         "",IDC_DOT_REG,"Static",SS_OWNERDRAW,10,202,8,8
+    LTEXT           "",IDC_B_REG,22,202,232,10
+    LTEXT           "",IDC_INIPATH,6,220,252,18
 END
 
 // code of the MCP tool "metadata" (1C 7.7 module text, CP1251)

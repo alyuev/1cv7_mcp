@@ -1333,8 +1333,7 @@ CString McpBrokerRegText() {
         case McpBroker::REG_PENDING:
             return "Регистрация: ЖДЁТ подтверждения администратором брокера (сообщите ему код " + b.code + ")";
         case McpBroker::REG_ACTIVE:
-            t.Format("Регистрация: подтверждена, имя на брокере «%s»", (LPCSTR)name);
-            return t;
+            return "Регистрация: подтверждена";
         case McpBroker::REG_BLOCKED:
             return "Регистрация: ЗАБЛОКИРОВАНА администратором брокера";
     }

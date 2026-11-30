@@ -40,7 +40,7 @@ class CMcpOptPage : public IPropertyPage {
   public:
     CMcpOptPage()
         : m_ref(1), m_site(NULL), m_hwnd(NULL), m_dirty(FALSE), m_filling(FALSE), m_noticeDemo(FALSE), m_exitDemo(FALSE),
-          m_nDots(0) {}
+          m_nDots(0), m_tip(NULL) {}
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppv) {
@@ -368,10 +368,19 @@ class CMcpOptPage : public IPropertyPage {
             GetDlgItemTextA(m_hwnd, IDC_B_CODE, cur, sizeof(cur));
             if(b.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);  // appears after the first connection
         }
+        // a short word next to the dot; the full text is the tooltip of the word and of the dot
+        CString word = !m_lastErr.IsEmpty() ? "Ошибка" : McpServerRunning() ? "Работает" : "Остановлен";
         char old[1024];
         GetDlgItemTextA(m_hwnd, IDC_STATUS, old, sizeof(old));
-        if(st != old) SetDlgItemTextA(m_hwnd, IDC_STATUS, st);  // no flicker every second
-        SetDlgItemTextA(m_hwnd, IDC_STARTSTOP, McpServerRunning() ? "Остановить" : "Запустить");
+        if(word != old) SetDlgItemTextA(m_hwnd, IDC_STATUS, word);  // no flicker every second
+        if(st != m_tipState) {
+            m_tipState = st;
+            SetTipText(IDC_STATUS, m_tipState);
+            SetTipText(IDC_DOT_SERVER, m_tipState);
+        }
+        const char* bt = McpServerRunning() ? "Остановить" : "Запустить";
+        GetDlgItemTextA(m_hwnd, IDC_STARTSTOP, old, sizeof(old));
+        if(strcmp(bt, old) != 0) SetDlgItemTextA(m_hwnd, IDC_STARTSTOP, bt);
     }
     // Differences between the running server and the saved settings (1cmcp.ini).
     // The token itself is not shown: only that it differs.
@@ -428,10 +437,26 @@ class CMcpOptPage : public IPropertyPage {
         ti.lpszText = (LPSTR)text;
         SendMessageA(tip, TTM_ADDTOOLA, 0, (LPARAM)&ti);
     }
+    // new text of a tooltip (the text must live as long as the tool: a member string)
+    void SetTipText(int id, const CString& text) {
+        HWND c = GetDlgItem(m_hwnd, id);
+        if(!m_tip || !c) return;
+        TOOLINFOA ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.cbSize = sizeof(ti);
+        ti.hwnd = m_hwnd;
+        ti.uId = (UINT)c;
+        ti.lpszText = (LPSTR)(LPCSTR)text;
+        SendMessageA(m_tip, TTM_UPDATETIPTEXTA, 0, (LPARAM)&ti);
+    }
     void CreateTips() {
         HWND tip = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, m_hwnd, NULL, g_hInstDll, NULL);
+        m_tip = tip;
+        m_tipState.Empty();
         if(!tip) return;
+        AddTip(tip, IDC_STATUS, "-");
+        AddTip(tip, IDC_DOT_SERVER, "-");
         SendMessageA(tip, TTM_SETMAXTIPWIDTH, 0, 320);
         SendMessageA(tip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 15000);
         AddTip(tip, IDC_COPYCMD,
@@ -441,7 +466,6 @@ class CMcpOptPage : public IPropertyPage {
         AddTip(tip, IDC_GEN, "Создать новый токен. Старый перестанет работать после «Применить»: агентам нужно будет "
                              "передать новый.");
         AddTip(tip, IDC_STARTSTOP, "Запустить или остановить MCP-сервер в этом сеансе 1С.");
-        AddTip(tip, IDC_TOKEN, "Секрет для подключения агента к серверу. Его можно выделить и скопировать.");
         AddTip(tip, IDC_LOGBROWSE, "Выбрать файл журнала вызовов.");
 #ifdef IDC_B_NEWKEY
         AddTip(tip, IDC_B_NEWKEY, "Создать новый ключ базы: брокер увидит её как новую заявку, администратор "
@@ -653,6 +677,8 @@ class CMcpOptPage : public IPropertyPage {
     CString m_lastErr;
     CString m_brokerErr;
     BOOL m_noticeDemo, m_exitDemo;
+    HWND m_tip;          // tooltips of the page
+    CString m_tipState;  // the full state text shown in the tooltip of the state word
     struct Dot {
         int id;
         COLORREF color;
