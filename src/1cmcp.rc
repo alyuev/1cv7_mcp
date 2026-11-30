@@ -37,34 +37,34 @@ END
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 #pragma code_page(1251)
 
-IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 251
+IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 229
 STYLE DS_CONTROL | DS_3DLOOK | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
-    GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,213
+    GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,191
     LTEXT           "Адрес:",-1,10,17,24,8
-    EDITTEXT        IDC_ADDR,36,15,140,12,ES_AUTOHSCROLL
-    LTEXT           "Порт:",-1,182,17,20,8
-    EDITTEXT        IDC_PORT,204,15,46,12,ES_AUTOHSCROLL | ES_NUMBER
+    EDITTEXT        IDC_ADDR,36,15,62,12,ES_AUTOHSCROLL
+    LTEXT           "Порт:",-1,104,17,20,8
+    EDITTEXT        IDC_PORT,126,15,30,12,ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW | SS_NOTIFY,164,17,8,8
+    LTEXT           "",IDC_STATUS,175,17,36,8,SS_NOTIFY
+    PUSHBUTTON      "Запустить",IDC_STARTSTOP,210,14,44,14
     LTEXT           "Токен:",-1,10,33,24,8
-    EDITTEXT        IDC_TOKEN,36,31,214,12,ES_AUTOHSCROLL
+    EDITTEXT        IDC_TOKEN,36,31,218,12,ES_AUTOHSCROLL
     PUSHBUTTON      "Новый токен",IDC_GEN,36,47,60,14
     PUSHBUTTON      "Скопировать для ИИ-агента",IDC_COPYCMD,100,47,110,14
-    CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW,10,67,8,8
-    LTEXT           "",IDC_STATUS,22,66,172,18
-    PUSHBUTTON      "Запустить",IDC_STARTSTOP,200,64,50,14
-    CONTROL         "Разрешить выполнение кода 1С (eval, run_code)",IDC_ALLOWCODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,88,240,10
-    CONTROL         "Запускать сервер при загрузке компоненты",IDC_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,101,240,10
-    CONTROL         "Подсвечивать действия ИИ на формах (рамка вокруг элемента)",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,114,240,10
-    CONTROL         "Показывать действия ИИ в отдельном окне сообщений",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,127,240,10
-    CONTROL         "Показывать значок ИИ у панелей кнопок (агент на связи / работает)",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,140,240,10
-    CONTROL         "Показывать плашку с текущим действием ИИ под панелями кнопок",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,153,240,10
-    CONTROL         "Спрашивать перед закрытием программы агентом (5 с на отмену)",IDC_CONFIRMEXIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,166,240,10
-    LTEXT           "Журнал:",IDC_LOGLABEL,10,184,28,8
-    EDITTEXT        IDC_LOGFILE,40,182,192,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "...",IDC_LOGBROWSE,234,181,16,14
-    LTEXT           "Файл журнала вызовов (пользователь, сеанс, параметры). Пусто - SYSLOG\\1cmcp.log базы; можно папку.",-1,10,197,240,16
-    LTEXT           "",IDC_INIPATH,6,220,252,30
+    CONTROL         "Разрешить выполнение кода 1С (eval, run_code)",IDC_ALLOWCODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,67,240,10
+    CONTROL         "Запускать сервер при загрузке компоненты",IDC_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,80,240,10
+    CONTROL         "Подсвечивать действия ИИ на формах (рамка вокруг элемента)",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,93,240,10
+    CONTROL         "Показывать действия ИИ в отдельном окне сообщений",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,106,240,10
+    CONTROL         "Показывать значок ИИ у панелей кнопок (агент на связи / работает)",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,119,240,10
+    CONTROL         "Показывать плашку с текущим действием ИИ под панелями кнопок",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,132,240,10
+    CONTROL         "Спрашивать перед закрытием программы агентом (5 с на отмену)",IDC_CONFIRMEXIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,145,240,10
+    LTEXT           "Журнал:",IDC_LOGLABEL,10,163,28,8
+    EDITTEXT        IDC_LOGFILE,40,161,192,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "...",IDC_LOGBROWSE,234,160,16,14
+    LTEXT           "Файл журнала вызовов (пользователь, сеанс, параметры). Пусто - SYSLOG\\1cmcp.log базы; можно папку.",-1,10,176,240,16
+    LTEXT           "",IDC_INIPATH,6,198,252,30
 END
 
 // code of the MCP tool "metadata" (1C 7.7 module text, CP1251)
