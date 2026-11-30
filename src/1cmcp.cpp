@@ -1331,7 +1331,7 @@ CString McpBrokerRegText() {
     CString t;
     switch(g_broker->Reg()) {
         case McpBroker::REG_PENDING:
-            return "Регистрация: ЖДЁТ подтверждения администратором брокера (сообщите ему код " + b.code + ")";
+            return "Регистрация: ЖДЁТ подтверждения администратором, код для сверки: " + b.code;
         case McpBroker::REG_ACTIVE:
             return "Регистрация: подтверждена";
         case McpBroker::REG_BLOCKED:
