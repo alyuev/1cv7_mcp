@@ -568,6 +568,7 @@ static CMcpOptPage g_page;
 class CMcpPageFactory : public IClassFactory {
   public:
     STDMETHOD(QueryInterface)(REFIID riid, void** ppv) {
+        McpTrace("Фабрика страницы: QueryInterface {%08lX-...}", riid.Data1);
         if(riid == IID_IUnknown || riid == IID_IClassFactory) {
             *ppv = (IClassFactory*)this;
             return S_OK;
@@ -579,7 +580,9 @@ class CMcpPageFactory : public IClassFactory {
     STDMETHOD_(ULONG, Release)() { return 1; }
     STDMETHOD(CreateInstance)(IUnknown* outer, REFIID riid, void** ppv) {
         if(outer) return CLASS_E_NOAGGREGATION;
-        return g_page.QueryInterface(riid, ppv);
+        HRESULT hr = g_page.QueryInterface(riid, ppv);
+        McpTrace("Фабрика страницы: CreateInstance -> 0x%08lX", (DWORD)hr);
+        return hr;
     }
     STDMETHOD(LockServer)(BOOL) { return S_OK; }
 };
@@ -595,6 +598,20 @@ static VOID CALLBACK WatchTimerProc(HWND, UINT, UINT, DWORD) {
         CAppFrame* app = (CAppFrame*)AfxGetApp();
         if(!app) return;
         int found = app->m_OlePropertyPageSite.FindPropertyPage(GUID_McpPage);
+        // is our class object still known to COM in this thread? (CoUninitialize would revoke it)
+        IUnknown* cf = NULL;
+        HRESULT hr = CoGetClassObject(GUID_McpPage, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, NULL, IID_IUnknown,
+                                      (void**)&cf);
+        if(cf) cf->Release();
+        static HRESULT lastHr = 1;
+        HWND site = app->m_OlePropertyPageSite.m_hWnd;
+        static HWND lastSite = (HWND)1;
+        if(hr != lastHr || site != lastSite) {
+            McpTrace("COM: CoGetClassObject(нашей страницы) = 0x%08lX; окно параметров hwnd=0x%08lX IsWindow=%d видимо=%d",
+                     (DWORD)hr, (DWORD)site, site && IsWindow(site), site && IsWindowVisible(site));
+            lastHr = hr;
+            lastSite = site;
+        }
         int state = found ? 1 : 0;
         if(state != g_watchState) {
             McpTrace("Страница %s в списке параметров (окно параметров: %s)", state ? "ЕСТЬ" : "ПРОПАЛА",
@@ -622,6 +639,26 @@ static BOOL OptionsWindowOpen(CAppFrame* app) {
     return FALSE;
 }
 
+// Was the options window already opened in this session (before our page is added)? 1C builds the list of tabs
+// when the options window is opened the first time; a page added to m_OlePropertyPageSite later never gets a page
+// object, but on closing the window frame.dll still releases it - Release(NULL) -> 1C crashes (frame.dll+0x3412,
+// COlePropertyPageSite::OnCancel). frame.dll keeps the pages in an array at site+0xAC (count at +0xB0), 0x4C bytes
+// per page, the IPropertyPage* at +0x30; it is created on the first opening and is not cleared on close. So any
+// page with an object = the window has been opened already.
+static int g_openedPages = -1;  // for the trace
+static BOOL OptionsOpenedBefore(CAppFrame* app) {
+    BYTE* site = (BYTE*)&app->m_OlePropertyPageSite;
+    if(IsBadReadPtr(site + 0xAC, 8)) return FALSE;
+    BYTE* arr = *(BYTE**)(site + 0xAC);
+    int n = *(int*)(site + 0xB0);
+    g_openedPages = 0;
+    if(!arr || n <= 0 || n > 200 || IsBadReadPtr(arr, n * 0x4C)) return FALSE;
+    for(int i = 0; i < n; i++)
+        if(*(void**)(arr + i * 0x4C + 0x30)) g_openedPages++;
+    McpTrace("Окно параметров: страниц в списке %d, с созданным объектом %d", n, g_openedPages);
+    return g_openedPages > 0;
+}
+
 static UINT g_deferTimer = 0;
 static VOID CALLBACK DeferTimerProc(HWND, UINT, UINT, DWORD) {
     KillTimer(NULL, g_deferTimer);
@@ -639,6 +676,15 @@ void McpRegisterOptionsPage() {
         if(!g_deferTimer) g_deferTimer = SetTimer(NULL, 0, 1000, DeferTimerProc);
         return;
     }
+    if(OptionsOpenedBefore(app)) {
+        // adding now would crash 1C when the options window is closed: the tab appears after 1C is restarted
+        McpTrace("Страница НЕ добавлена: окно параметров уже открывали до загрузки компоненты");
+        g_pageAdded = TRUE;  // do not try again in this session
+        if(pBkEndUI)
+            pBkEndUI->DoMessageLine("1cmcp: вкладка «MCP» в Сервис -> Параметры появится после перезапуска 1С "
+                                    "(окно параметров открывали до загрузки компоненты)", mmExclamation);
+        return;
+    }
     if(!g_cookie) {
         HRESULT hr = CoRegisterClassObject(GUID_McpPage, &g_factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &g_cookie);
         McpTrace("Регистрация страницы: CoRegisterClassObject = 0x%08lX, cookie=%lu", (DWORD)hr, g_cookie);
@@ -653,7 +699,7 @@ void McpRegisterOptionsPage() {
     // FormEx adds its page every time the options window opens; we add once. Watch whether our page
     // disappears from the list later (the site may be rebuilt) - only logged, nothing is re-added here.
 #ifdef MCP_TRACE
-    if(!g_watchTimer) g_watchTimer = SetTimer(NULL, 0, 3000, WatchTimerProc);
+    if(!g_watchTimer) g_watchTimer = SetTimer(NULL, 0, 500, WatchTimerProc);
 #endif
 }
 
