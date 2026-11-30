@@ -8,6 +8,8 @@
 #include "json.h"
 #include "mcp_broker.h"
 #include <process.h>
+#include <richedit.h>
+#include <vector>
 
 extern HINSTANCE g_hInstDll;
 #ifndef HWND_MESSAGE
@@ -22,6 +24,8 @@ extern HINSTANCE g_hInstDll;
 bool McpBrokerChatReady();
 CString McpBrokerBaseTitle();
 CString McpUserName1C();
+bool McpLinkToId(const CString& target, CString& id);
+bool McpOpenObjectId(const CString& id);
 bool McpBrokerAskBlocking(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err);
 
 enum { WM_CHAT_IN = WM_APP + 71, WM_CHAT_ASKED = WM_APP + 72 };
@@ -32,9 +36,85 @@ static HFONT g_font = NULL;
 static WNDPROC g_inputProc = NULL;
 static bool g_waiting = false;  // a request is out, no "done" yet
 
+struct ChatLink {
+    LONG from, to;
+    CString id;
+};
+static std::vector<ChatLink> g_links;  // character ranges of the history that open 1C objects
+
 static HWND MainFrame() {
     CWnd* w = AfxGetMainWnd();
     return w ? w->m_hWnd : NULL;
+}
+
+static LONG HistEnd() {
+    GETTEXTLENGTHEX gl;
+    gl.flags = GTL_NUMCHARS;
+    gl.codepage = CP_ACP;
+    return (LONG)SendMessage(g_hist, EM_GETTEXTLENGTHEX, (WPARAM)&gl, 0);
+}
+
+// add a piece at the end: plain, bold (who) or a link
+static void Put(const CString& s, int style, const CString& id = CString()) {
+    if(s.IsEmpty()) return;
+    LONG a = HistEnd();
+    CHARRANGE cr = {a, a};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+    CHARFORMAT2A cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE;
+    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : style == 1 ? CFE_BOLD : 0;
+    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : RGB(20, 20, 20);
+    SendMessage(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    SendMessage(g_hist, EM_REPLACESEL, FALSE, (LPARAM)(LPCSTR)s);
+    if(style == 2) {
+        ChatLink l;
+        l.from = a;
+        l.to = HistEnd();
+        l.id = id;
+        g_links.push_back(l);
+    }
+}
+
+// text with links [presentation](ID) - ID is O/<kind>/<code>, B/<kind>/<code> or the internal string {"B",...}
+static void PutText(const CString& text) {
+    CString t = text;
+    int pos = 0;
+    while(pos < t.GetLength()) {
+        int lb = t.Find('[', pos);
+        int rb = lb >= 0 ? t.Find("](", lb) : -1;
+        // the closing ')' of the target: nested () as in B/72/(ACC)21718, nothing counts inside quotes {"B",...}
+        int cl = -1;
+        if(rb >= 0) {
+            int depth = 0;
+            bool q = false;
+            for(int i = rb + 2; i < t.GetLength() && t[i] != '\n'; i++) {
+                char ch = t[i];
+                if(ch == '"') q = !q;
+                if(q) continue;
+                if(ch == '(') depth++;
+                else if(ch == ')') {
+                    if(depth == 0) {
+                        cl = i;
+                        break;
+                    }
+                    depth--;
+                }
+            }
+        }
+        if(lb < 0 || rb < 0 || cl < 0) break;
+        CString label = t.Mid(lb + 1, rb - lb - 1), target = t.Mid(rb + 2, cl - rb - 2), id;
+        if(label.Find('[') >= 0 || !McpLinkToId(target, id)) {  // not a link: keep the text as is
+            Put(t.Mid(pos, rb + 2 - pos), 0);
+            pos = rb + 2;
+            continue;
+        }
+        Put(t.Mid(pos, lb - pos), 0);
+        Put(label, 2, id);
+        pos = cl + 1;
+    }
+    Put(t.Mid(pos), 0);
 }
 
 static void Append(const CString& who, const CString& text) {
@@ -42,19 +122,14 @@ static void Append(const CString& who, const CString& text) {
     CString t = text;
     t.Replace("\r\n", "\n");
     t.Replace("\n", "\r\n");
-    CString line;
-    if(GetWindowTextLength(g_hist) > 0) line = who.IsEmpty() ? "\r\n" : "\r\n\r\n";
-    if(!who.IsEmpty()) line += who + ": ";
-    line += t;
-    int n = GetWindowTextLength(g_hist);
-    if(n > 60000) {  // keep the history short
-        SendMessage(g_hist, EM_SETSEL, 0, 20000);
-        SendMessage(g_hist, EM_REPLACESEL, FALSE, (LPARAM) "");
-        n = GetWindowTextLength(g_hist);
+    if(HistEnd() > 60000) {  // keep the history short
+        SetWindowTextA(g_hist, "");
+        g_links.clear();
     }
-    SendMessage(g_hist, EM_SETSEL, n, n);
-    SendMessage(g_hist, EM_REPLACESEL, FALSE, (LPARAM)(LPCSTR)line);
-    SendMessage(g_hist, EM_SCROLLCARET, 0, 0);
+    if(HistEnd() > 0) Put(who.IsEmpty() ? "\r\n" : "\r\n\r\n", 0);
+    if(!who.IsEmpty()) Put(who + ": ", 1);
+    PutText(t);
+    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
 static void SetState(const CString& s) {
@@ -133,6 +208,25 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         MINMAXINFO* mm = (MINMAXINFO*)lp;
         mm->ptMinTrackSize.x = 320;
         mm->ptMinTrackSize.y = 220;
+        return 0;
+    }
+    case WM_NOTIFY: {
+        ENLINK* el = (ENLINK*)lp;
+        if(el->nmhdr.hwndFrom == g_hist && el->nmhdr.code == EN_LINK) {
+            if(el->msg == WM_SETCURSOR) {
+                SetCursor(LoadCursor(NULL, IDC_HAND));
+                return TRUE;
+            }
+            if(el->msg == WM_LBUTTONUP) {
+                for(size_t i = 0; i < g_links.size(); i++)
+                    if(el->chrg.cpMin >= g_links[i].from && el->chrg.cpMin < g_links[i].to) {
+                        HWND mf = MainFrame();
+                        if(mf) SetForegroundWindow(mf);
+                        if(!McpOpenObjectId(g_links[i].id)) MessageBeep(MB_ICONEXCLAMATION);
+                        break;
+                    }
+            }
+        }
         return 0;
     }
     case WM_COMMAND:
@@ -250,9 +344,14 @@ static void Create() {
                             WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN, 0, 0, 440, 360,
                             MainFrame(), NULL, g_hInstDll, NULL);
     if(!g_win) return;
-    g_hist = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+    static HMODULE re = LoadLibraryA("riched20.dll");  // RichEdit 2.0: links in the history
+    g_hist = CreateWindowExA(WS_EX_CLIENTEDGE, re ? "RichEdit20A" : "EDIT", "",
                              WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10,
                              10, g_win, (HMENU)ID_HIST, g_hInstDll, NULL);
+    if(re) {
+        SendMessage(g_hist, EM_SETEVENTMASK, 0, ENM_LINK);
+        SendMessage(g_hist, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+    }
     g_state = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 0, 0, 10, 10, g_win,
                             (HMENU)ID_STATE, g_hInstDll, NULL);
     g_input = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",

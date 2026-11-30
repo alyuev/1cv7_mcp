@@ -1337,6 +1337,28 @@ CString McpBrokerRegText() {
 }
 
 // ---------------------------------------------------------------- AI window (chat.cpp)
+// a link of the AI window: short ID (O/<kind>/<code>, B/...) or the internal string {"B","0","0",...}
+bool McpLinkToId(const CString& target, CString& id) {
+    std::string t = Trim(std::string((LPCSTR)target)), r;
+    if(!t.empty() && t[0] == '{') {
+        if(!InternalToId(t, r)) return false;
+    } else {
+        std::string in;
+        if(!IdToInternal(t, in)) return false;
+        r = t;
+    }
+    id = r.c_str();
+    return true;
+}
+
+bool McpOpenObjectId(const CString& id) {
+    std::string in, text;
+    if(!IdToInternal((LPCSTR)id, in)) return false;
+    std::string code = "ќб = «начение»з—троки¬нутр(" + CMcpHost::Lit(in) + ");\r\n"
+                       "≈сли ѕустое«начение(ќб) = 0 “огда ќткрыть‘орму(ќб);  онец≈сли;\r\n";
+    return g_host.RunModule(code, 0, text);
+}
+
 bool McpBrokerChatReady() {
     return McpServerRunning() && g_broker && g_broker->IsRunning() && g_broker->State() == MCPB_ONLINE;
 }
