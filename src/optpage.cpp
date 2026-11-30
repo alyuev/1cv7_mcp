@@ -143,7 +143,7 @@ class CMcpOptPage : public IPropertyPage {
         McpTrace("Страница: GetPageInfo");
         if(!info) return E_POINTER;
         info->cb = sizeof(PROPPAGEINFO);
-        static const wchar_t title[] = L"MCP-\x0441\x0435\x0440\x0432\x0435\x0440";  // "MCP-сервер"
+        static const wchar_t title[] = L"MCP";
         info->pszTitle = (LPOLESTR)CoTaskMemAlloc(sizeof(title));
         if(info->pszTitle) memcpy(info->pszTitle, title, sizeof(title));
         info->size = DialogSize();

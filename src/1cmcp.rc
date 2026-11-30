@@ -37,11 +37,11 @@ END
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 #pragma code_page(1251)
 
-IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 229
+IDD_MCP_PAGE DIALOG DISCARDABLE  0, 0, 262, 166
 STYLE DS_CONTROL | DS_3DLOOK | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
-    GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,191
+    GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,140
     LTEXT           "Адрес:",-1,10,17,24,8
     EDITTEXT        IDC_ADDR,36,15,62,12,ES_AUTOHSCROLL
     LTEXT           "Порт:",-1,104,17,20,8
@@ -53,18 +53,18 @@ BEGIN
     EDITTEXT        IDC_TOKEN,36,31,218,12,ES_AUTOHSCROLL
     PUSHBUTTON      "Новый токен",IDC_GEN,36,47,60,14
     PUSHBUTTON      "Скопировать для ИИ-агента",IDC_COPYCMD,100,47,110,14
-    CONTROL         "Разрешить выполнение кода 1С (eval, run_code)",IDC_ALLOWCODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,67,240,10
-    CONTROL         "Запускать сервер при загрузке компоненты",IDC_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,80,240,10
-    CONTROL         "Подсвечивать действия ИИ на формах (рамка вокруг элемента)",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,93,240,10
-    CONTROL         "Показывать действия ИИ в отдельном окне сообщений",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,106,240,10
-    CONTROL         "Показывать значок ИИ у панелей кнопок (агент на связи / работает)",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,119,240,10
-    CONTROL         "Показывать плашку с текущим действием ИИ под панелями кнопок",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,132,240,10
-    CONTROL         "Спрашивать перед закрытием программы агентом (5 с на отмену)",IDC_CONFIRMEXIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,145,240,10
-    LTEXT           "Журнал:",IDC_LOGLABEL,10,163,28,8
-    EDITTEXT        IDC_LOGFILE,40,161,192,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "...",IDC_LOGBROWSE,234,160,16,14
-    LTEXT           "Файл журнала вызовов (пользователь, сеанс, параметры). Пусто - SYSLOG\\1cmcp.log базы; можно папку.",-1,10,176,240,16
-    LTEXT           "",IDC_INIPATH,6,198,252,30
+    CONTROL         "Выполнять код 1С агентом",IDC_ALLOWCODE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,67,118,10
+    CONTROL         "Запускать при загрузке",IDC_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,79,118,10
+    CONTROL         "Вопрос перед закрытием 1С",IDC_CONFIRMEXIT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,91,118,10
+    CONTROL         "Подсветка действий на формах",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,67,122,10
+    CONTROL         "Окно действий ИИ",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,79,122,10
+    CONTROL         "Значок ИИ у панелей кнопок",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,91,122,10
+    CONTROL         "Плашка с текущим действием",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,103,122,10
+    LTEXT           "Журнал:",IDC_LOGLABEL,10,120,28,8
+    EDITTEXT        IDC_LOGFILE,40,118,192,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "...",IDC_LOGBROWSE,234,117,16,14
+    LTEXT           "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку",-1,10,132,240,8
+    LTEXT           "",IDC_INIPATH,6,146,252,18
 END
 
 // code of the MCP tool "metadata" (1C 7.7 module text, CP1251)
