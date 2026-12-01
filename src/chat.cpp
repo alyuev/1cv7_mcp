@@ -269,7 +269,9 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             std::string e;
             JVal::parse(*s, v, e);
             const JVal& l = v.get("listeners");
-            if(l.isArr() && l.size() > 0)
+            if(v.get("nobody").asBool(false))
+                SetState("");  // the broker answered in the window itself: the base is not held by anybody
+            else if(l.isArr() && l.size() > 0)
                 SetState("Запрос отправлен, агент слушает - сейчас возьмёт.");
             else {
                 SetState("Запрос ждёт агента.");
