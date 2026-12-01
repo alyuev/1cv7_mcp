@@ -1375,6 +1375,12 @@ static CString NetErrorText(const std::string& e) {
 }
 
 // "Связь с брокером: ..." line
+CString McpNetErrorText(const std::string& e) {
+    if(e == "not a 1cmcp broker") return "по этому адресу не MCP-брокер";
+    if(e == "bad url") return "неверный адрес";
+    return NetErrorText(e);
+}
+
 CString McpBrokerLinkText() {
     McpBrokerSettings b;
     McpLoadBroker(b);

@@ -33,6 +33,10 @@ enum McpBrokerState {
     MCPB_BLOCKED       // blocked or rejected by the admin
 };
 
+// Quick check of a broker address before it is saved: GET <url>/agent/ping (no key needed). Any thread, up to ~10 s.
+// true = a 1cmcp broker answers there; else err (English / WinINet error code).
+bool McpBrokerProbe(const std::string& url, std::string& err);
+
 class McpBroker {
   public:
     McpBroker();

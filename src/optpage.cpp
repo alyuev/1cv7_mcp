@@ -12,6 +12,9 @@
 #include "forms.h"
 #include "msgwin.h"
 #include "textconv.h"
+#include "mcp_broker.h"
+#include <process.h>
+CString McpNetErrorText(const std::string& e);
 
 // {6E1C3A1D-9B7F-4C1E-A6B2-1C0D0E0F4D50}
 static const GUID GUID_McpPage = {0x6e1c3a1d, 0x9b7f, 0x4c1e, {0xa6, 0xb2, 0x1c, 0x0d, 0x0e, 0x0f, 0x4d, 0x50}};
@@ -22,6 +25,8 @@ static const GUID GUID_McpPage = {0x6e1c3a1d, 0x9b7f, 0x4c1e, {0xa6, 0xb2, 0x1c,
 #define DOT_BAD RGB(210, 40, 40)    // blocked
 #define DOT_OFF RGB(160, 160, 160)  // off / stopped
 #define DEMO_NOTICE_TIMER 2  // ends the badge/banner example
+#define PROBE_TIMER 4  // checks the broker address 0.7 s after it was typed
+#define WM_MCP_PROBE (WM_APP + 90)  // the probe thread is done: wParam = ok, lParam = new std::string (error)
 #define DEMO_EXIT_TIMER 3    // shows the exit card example after the click has been handled
 
 static void CopyToClipboard(HWND owner, const CString& text) {
@@ -40,7 +45,7 @@ class CMcpOptPage : public IPropertyPage {
   public:
     CMcpOptPage()
         : m_ref(1), m_site(NULL), m_hwnd(NULL), m_dirty(FALSE), m_filling(FALSE), m_noticeDemo(FALSE), m_exitDemo(FALSE),
-          m_nDots(0), m_tip(NULL) {}
+          m_nDots(0), m_tip(NULL), m_probe(0) {}
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppv) {
@@ -121,6 +126,7 @@ class CMcpOptPage : public IPropertyPage {
         CreateTips();
         Fill();
         SetTimer(m_hwnd, STATUS_TIMER, 1000, NULL);
+        SetTimer(m_hwnd, PROBE_TIMER, 300, NULL);  // the flag is set but not applied yet: check the address at once
         McpTrace("Страница: Activate выполнен, окно=0x%08lX", (DWORD)m_hwnd);
         return S_OK;
     }
@@ -343,6 +349,56 @@ class CMcpOptPage : public IPropertyPage {
         DeleteObject(b);
         DeleteObject(p);
     }
+    struct ProbeJob {
+        HWND wnd;
+        std::string url;
+    };
+    static unsigned __stdcall ProbeThread(void* p) {
+        ProbeJob* j = (ProbeJob*)p;
+        std::string err;
+        bool ok = McpBrokerProbe(j->url, err);
+        std::string* e = new std::string(j->url + "" + err);  // the address it was for: the page may have a newer one
+        if(!IsWindow(j->wnd) || !PostMessage(j->wnd, WM_MCP_PROBE, ok ? 1 : 0, (LPARAM)e)) delete e;
+        delete j;
+        return 0;
+    }
+
+    void StartProbe() {
+        char ub[512];
+        GetDlgItemTextA(m_hwnd, IDC_B_URL, ub, sizeof(ub));
+        CString u = ub;
+        u.TrimLeft();
+        u.TrimRight();
+        if(u.IsEmpty() || IsDlgButtonChecked(m_hwnd, IDC_B_ENABLED) != BST_CHECKED) {
+            m_probe = 0;
+            UpdateStatus();
+            return;
+        }
+        if(u == m_probeUrl && m_probe != 0) return;  // this address is checked or being checked
+        m_probeUrl = u;
+        m_probe = 3;
+        ProbeJob* j = new ProbeJob;
+        j->wnd = m_hwnd;
+        j->url = (LPCSTR)u;
+        unsigned tid;
+        HANDLE th = (HANDLE)_beginthreadex(NULL, 0, ProbeThread, j, 0, &tid);
+        if(th) CloseHandle(th);
+        else {
+            delete j;
+            m_probe = 0;
+        }
+        UpdateStatus();
+    }
+
+    void ProbeDone(bool ok, const std::string& urlErr) {
+        size_t sep = urlErr.find('');
+        if(sep == std::string::npos || m_probeUrl != urlErr.substr(0, sep).c_str()) return;  // an older address
+        std::string err = urlErr.substr(sep + 1);
+        m_probe = ok ? 1 : 2;
+        m_probeErr = McpNetErrorText(err);
+        UpdateStatus();
+    }
+
     void UpdateStatus() {
         if(!m_hwnd) return;
         SetDot(IDC_DOT_SERVER, McpServerRunning() ? (m_lastErr.IsEmpty() ? DOT_OK : DOT_WARN)
@@ -361,6 +417,22 @@ class CMcpOptPage : public IPropertyPage {
             McpBrokerSettings b;
             McpLoadBroker(b);
             CString link = McpBrokerLinkText(), reg = McpBrokerRegText();
+            int probeDot = -1;
+            {   // the flag and the address on the screen are not applied yet: show the quick check of the address instead
+                char ub[512];
+                GetDlgItemTextA(m_hwnd, IDC_B_URL, ub, sizeof(ub));
+                CString u = ub;
+                u.TrimLeft();
+                u.TrimRight();
+                BOOL on = IsDlgButtonChecked(m_hwnd, IDC_B_ENABLED) == BST_CHECKED;
+                BOOL applied = b.enabled && b.url == u && McpBrokerLinkState() != 0;
+                if(on && !u.IsEmpty() && !applied && m_probe != 0 && m_probeUrl == u) {
+                    const char* act = b.key.IsEmpty() ? "нажмите «Зарегистрировать»" : "нажмите «Применить»";
+                    if(m_probe == 3) link = "Связь с брокером: проверяю адрес...", probeDot = 0;
+                    else if(m_probe == 1) link = CString("Связь с брокером: адрес отвечает - ") + act, probeDot = 1;
+                    else link = "Связь с брокером: НЕТ - " + m_probeErr, probeDot = 2;
+                }
+            }
             if(!m_brokerErr.IsEmpty() && link.Find(m_brokerErr) < 0) link += " (" + m_brokerErr + ")";
             char cur2[1024];
             GetDlgItemTextA(m_hwnd, IDC_B_LINK, cur2, sizeof(cur2));
@@ -370,6 +442,7 @@ class CMcpOptPage : public IPropertyPage {
             static const COLORREF linkC[] = {DOT_OFF, DOT_OK, DOT_WARN};
             static const COLORREF regC[] = {DOT_OFF, DOT_OK, DOT_WARN, DOT_BAD};
             int ls = McpBrokerLinkState(), rs = McpBrokerRegState();
+            if(probeDot >= 0) ls = probeDot;
             SetDot(IDC_DOT_LINK, linkC[ls >= 0 && ls <= 2 ? ls : 0]);
             SetDot(IDC_DOT_REG, regC[rs >= 0 && rs <= 3 ? rs : 0]);
             {
@@ -522,12 +595,20 @@ class CMcpOptPage : public IPropertyPage {
                 }
                 break;
             case IDC_LOGFILE:
-            case IDC_B_URL:
             case IDC_B_NAME:
                 if(code == EN_CHANGE) SetDirty();
                 break;
+            case IDC_B_URL:
+                if(code == EN_CHANGE) {
+                    SetDirty();
+                    SetTimer(m_hwnd, PROBE_TIMER, 700, NULL);  // check once the typing stops
+                }
+                break;
             case IDC_B_ENABLED:
-                if(code == BN_CLICKED) SetDirty();
+                if(code == BN_CLICKED) {
+                    SetDirty();
+                    SetTimer(m_hwnd, PROBE_TIMER, 50, NULL);
+                }
                 break;
             case IDC_B_NEWKEY: {
                 McpBrokerSettings cur;
@@ -700,8 +781,18 @@ class CMcpOptPage : public IPropertyPage {
                     return TRUE;
                 }
                 return FALSE;
+            case WM_MCP_PROBE: {
+                std::string* e = (std::string*)lp;
+                if(self) self->ProbeDone(wp != 0, *e);
+                delete e;
+                return TRUE;
+            }
             case WM_TIMER:
                 if(self && wp == STATUS_TIMER) self->UpdateStatus();
+                if(self && wp == PROBE_TIMER) {
+                    KillTimer(h, PROBE_TIMER);
+                    self->StartProbe();
+                }
                 if(self && wp == DEMO_NOTICE_TIMER) {
                     KillTimer(h, DEMO_NOTICE_TIMER);
                     self->EndNoticeDemo();
@@ -722,6 +813,9 @@ class CMcpOptPage : public IPropertyPage {
     BOOL m_filling;
     CString m_lastErr;
     CString m_brokerErr;
+    CString m_probeUrl;   // the address the last check was made for
+    int m_probe;          // 0 - no check, 1 - answers, 2 - does not answer, 3 - checking
+    CString m_probeErr;
     BOOL m_noticeDemo, m_exitDemo;
     HWND m_tip;          // tooltips of the page
     CString m_tipReg;    // tooltip of the register / re-register button

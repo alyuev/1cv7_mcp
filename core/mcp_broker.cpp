@@ -46,6 +46,62 @@ static bool ParseUrl(const std::string& url, std::string& host, int& port, bool&
     return !host.empty() && port > 0 && port < 65536;
 }
 
+bool McpBrokerProbe(const std::string& url, std::string& err) {
+    std::string host;
+    int port = 0;
+    bool https = true;
+    if(!ParseUrl(url, host, port, https)) {
+        err = "bad url";
+        return false;
+    }
+    HINTERNET inet = InternetOpenA("1cmcp-agent", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if(!inet) {
+        err = "InternetOpen failed";
+        return false;
+    }
+    bool ok = false;
+    HINTERNET con = InternetConnectA(inet, host.c_str(), (INTERNET_PORT)port, NULL, NULL, INTERNET_SERVICE_HTTP, 0, 0);
+    if(con) {
+        DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI |
+                      INTERNET_FLAG_PRAGMA_NOCACHE;
+        if(https) flags |= INTERNET_FLAG_SECURE;
+        HINTERNET req = HttpOpenRequestA(con, "GET", "/agent/ping", NULL, NULL, NULL, flags, 0);
+        if(req) {
+            DWORD t = 8000;
+            InternetSetOptionA(req, INTERNET_OPTION_RECEIVE_TIMEOUT, &t, sizeof(t));
+            InternetSetOptionA(req, INTERNET_OPTION_SEND_TIMEOUT, &t, sizeof(t));
+            InternetSetOptionA(req, INTERNET_OPTION_CONNECT_TIMEOUT, &t, sizeof(t));
+            if(!HttpSendRequestA(req, NULL, 0, NULL, 0)) {
+                char b[64];
+                sprintf(b, "send error %lu", GetLastError());
+                err = b;
+            } else {
+                DWORD st = 0, sl = sizeof(st);
+                HttpQueryInfoA(req, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &st, &sl, NULL);
+                std::string resp;
+                char buf[2048];
+                DWORD n = 0;
+                while(InternetReadFile(req, buf, sizeof(buf), &n) && n > 0 && resp.size() < 8192) resp.append(buf, n);
+                ok = st == 200 && resp.find("1cmcp-broker") != std::string::npos;
+                if(!ok) {
+                    char b[64];
+                    sprintf(b, st == 200 ? "not a 1cmcp broker" : "HTTP %lu", st);
+                    err = b;
+                }
+            }
+            InternetCloseHandle(req);
+        } else
+            err = "open request failed";
+        InternetCloseHandle(con);
+    } else {
+        char b[64];
+        sprintf(b, "connect error %lu", GetLastError());
+        err = b;
+    }
+    InternetCloseHandle(inet);
+    return ok;
+}
+
 bool McpBroker::Start(const McpBrokerConfig& cfg, McpServer* server) {
     Stop();
     m_cfg = cfg;
