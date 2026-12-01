@@ -42,14 +42,14 @@ STYLE DS_CONTROL | DS_3DLOOK | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
     GROUPBOX        "Сервер MCP для ИИ-агентов",IDC_VERSION,4,2,254,140
-    LTEXT           "Адрес:",-1,10,17,24,8
+    LTEXT           "Адрес:",IDC_L_ADDR,10,17,24,8
     EDITTEXT        IDC_ADDR,36,15,62,12,ES_AUTOHSCROLL
-    LTEXT           "Порт:",-1,104,17,20,8
+    LTEXT           "Порт:",IDC_L_PORT,104,17,20,8
     EDITTEXT        IDC_PORT,126,15,30,12,ES_AUTOHSCROLL | ES_NUMBER
     CONTROL         "",IDC_DOT_SERVER,"Static",SS_OWNERDRAW | SS_NOTIFY,164,17,8,8
     LTEXT           "",IDC_STATUS,175,17,36,8,SS_NOTIFY
     PUSHBUTTON      "Запустить",IDC_STARTSTOP,210,14,44,14
-    LTEXT           "Токен:",-1,10,33,24,8
+    LTEXT           "Токен:",IDC_L_TOKEN,10,33,24,8
     EDITTEXT        IDC_TOKEN,36,31,218,12,ES_AUTOHSCROLL
     PUSHBUTTON      "Новый токен",IDC_GEN,36,47,60,14
     PUSHBUTTON      "Скопировать для ИИ-агента",IDC_COPYCMD,100,47,110,14
@@ -60,16 +60,18 @@ BEGIN
     CONTROL         "Окно действий ИИ",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,79,122,10
     CONTROL         "Значок ИИ у панелей кнопок",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,91,122,10
     CONTROL         "Плашка с текущим действием",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,103,122,10
-    LTEXT           "Программа:",-1,10,105,42,8
+    LTEXT           "Программа:",IDC_L_PRODUCT,10,105,42,8
     EDITTEXT        IDC_PRODUCT,54,103,72,12,ES_AUTOHSCROLL
     LTEXT           "Журнал:",IDC_LOGLABEL,10,120,28,8
-    EDITTEXT        IDC_LOGFILE,40,118,192,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "...",IDC_LOGBROWSE,234,117,16,14
-    LTEXT           "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку",-1,10,132,240,8
-    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",-1,4,146,254,70
+    EDITTEXT        IDC_LOGFILE,40,118,118,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "...",IDC_LOGBROWSE,160,117,16,14
+    LTEXT           "Язык:",IDC_L_LANG,182,120,22,8
+    COMBOBOX        IDC_LANG,206,117,48,80,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку",IDC_L_LOGHINT,10,132,240,8
+    GROUPBOX        "MCP-брокер (доступ к базе через сервер компании)",IDC_G_BROKER,4,146,254,70
     CONTROL         "Подключаться к:",IDC_B_ENABLED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,159,74,10
     EDITTEXT        IDC_B_URL,86,158,164,12,ES_AUTOHSCROLL
-    LTEXT           "ID базы:",-1,10,175,36,8
+    LTEXT           "ID базы:",IDC_L_BNAME,10,175,36,8
     EDITTEXT        IDC_B_NAME,48,173,100,12,ES_AUTOHSCROLL
     PUSHBUTTON      "Перерегистрировать",IDC_B_NEWKEY,170,172,80,14
     CONTROL         "",IDC_DOT_LINK,"Static",SS_OWNERDRAW,10,190,8,8

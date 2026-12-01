@@ -960,6 +960,7 @@ long McpTraceExc(const char* where, void* exceptionPointers) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+static CString g_uiLang;  // language of the component's windows, cached; changes when the settings are saved
 CString McpSettingsPath() {
     CString d = SettingsDir();
     return d.IsEmpty() ? CString() : d + "1cmcp.ini";
@@ -994,7 +995,7 @@ void McpLoadSettings(McpSettings& s) {
     s.highlight = TRUE;
     s.language.Empty();
     s.logFile.Empty();
-    s.actionWindow = TRUE;
+    s.actionWindow = FALSE;  // the window of the agent's actions is for admins: off unless switched on
     s.badge = TRUE;
     s.banner = TRUE;
     s.confirmExit = TRUE;
@@ -1013,7 +1014,7 @@ void McpLoadSettings(McpSettings& s) {
     s.language = buf;
     GetPrivateProfileStringA("Server", "LogFile", "", buf, sizeof(buf), p);
     s.logFile = buf;
-    s.actionWindow = GetPrivateProfileIntA("Server", "ActionWindow", 1, p) != 0;
+    s.actionWindow = GetPrivateProfileIntA("Server", "ActionWindow", 0, p) != 0;
     s.badge = GetPrivateProfileIntA("Server", "Badge", 1, p) != 0;
     s.banner = GetPrivateProfileIntA("Server", "Banner", 1, p) != 0;
     s.confirmExit = GetPrivateProfileIntA("Server", "ConfirmExit", 1, p) != 0;
@@ -1039,6 +1040,7 @@ BOOL McpSaveSettings(const McpSettings& s) {
            WritePrivateProfileStringA("Server", "AutoStart", s.autoStart ? "1" : "0", p) &&
            (g_mcpHighlight = s.highlight != 0, 1) &&
            WritePrivateProfileStringA("Server", "Highlight", s.highlight ? "1" : "0", p) &&
+           (g_uiLang = McpLanguage(s), 1) &&
            WritePrivateProfileStringA("Server", "Language", s.language.IsEmpty() ? NULL : (LPCSTR)s.language, p) &&
            WritePrivateProfileStringA("Server", "LogFile", s.logFile.IsEmpty() ? NULL : (LPCSTR)s.logFile, p) &&
            WritePrivateProfileStringA("Server", "ActionWindow", s.actionWindow ? "1" : "0", p) &&
@@ -1051,6 +1053,21 @@ BOOL McpSaveSettings(const McpSettings& s) {
 }
 
 // ru / en / bg: from the settings, else from the Windows UI language (Russian, Bulgarian, else English)
+
+CString McpUiLang() {
+    if(g_uiLang.IsEmpty()) {
+        McpSettings s;
+        McpLoadSettings(s);
+        g_uiLang = McpLanguage(s);
+    }
+    return g_uiLang;
+}
+
+const char* McpTr(const char* ru, const char* en, const char* bg) {
+    CString l = McpUiLang();
+    return l == "en" ? en : l == "bg" ? bg : ru;
+}
+
 CString McpDefaultProduct() {
     CString n = EvalString("Метаданные.Синоним");
     n.TrimLeft();
@@ -1361,7 +1378,7 @@ CString McpBrokerApply() {
         McpBrokerNewKey(b);
         McpSaveBroker(b);
     }
-    if(!McpServerRunning()) return "MCP-сервер остановлен";
+    if(!McpServerRunning()) return McpTr("MCP-сервер остановлен", "the MCP server is stopped", "MCP сървърът е спрян");
     g_brokerDerived = McpBrokerIsCopy(b) != 0;
     McpBrokerEffective(b);  // a copy of the base: its own key, derived from the key and its folder
     McpBrokerConfig c;
@@ -1378,7 +1395,7 @@ CString McpBrokerApply() {
     c.version = MCP_VERSION;
     c.folder = Cp1251ToUtf8((LPCSTR)BaseDir());
     if(!g_broker) g_broker = new McpBroker();
-    if(!g_broker->Start(c, g_server)) return "неверный адрес брокера";
+    if(!g_broker->Start(c, g_server)) return McpTr("неверный адрес брокера", "bad broker address", "грешен адрес на брокера");
     return CString();
 }
 
@@ -1398,40 +1415,40 @@ static CString NetErrorText(const std::string& e) {
     size_t sp = e.find_last_of(' ');
     long code = sp == std::string::npos ? 0 : atol(e.c_str() + sp + 1);
     switch(code) {
-        case 12007: return "адрес брокера не найден";
-        case 12029: return "брокер недоступен";
-        case 12002: return "брокер не отвечает";
-        case 12030: case 12031: return "соединение оборвалось";
+        case 12007: return McpTr("адрес брокера не найден", "broker address not found", "адресът на брокера не е намерен");
+        case 12029: return McpTr("брокер недоступен", "broker unreachable", "брокерът е недостъпен");
+        case 12002: return McpTr("брокер не отвечает", "broker does not answer", "брокерът не отговаря");
+        case 12030: case 12031: return McpTr("соединение оборвалось", "connection dropped", "връзката прекъсна");
         case 12157: case 12175: case 12045: case 12038: case 12037: case 12044:
-            return "ошибка TLS/сертификата (обновите Windows)";
+            return McpTr("ошибка TLS/сертификата (обновите Windows)", "TLS/certificate error (update Windows)", "грешка в TLS/сертификата (обновете Windows)");
     }
-    return e.empty() ? CString("нет ответа") : CString(e.c_str());
+    return e.empty() ? CString(McpTr("нет ответа", "no answer", "няма отговор")) : CString(e.c_str());
 }
 
 // "Связь с брокером: ..." line
 CString McpNetErrorText(const std::string& e) {
-    if(e == "not a 1cmcp broker") return "по этому адресу не MCP-брокер";
-    if(e == "bad url") return "неверный адрес";
+    if(e == "not a 1cmcp broker") return McpTr("по этому адресу не MCP-брокер", "no MCP broker at this address", "на този адрес няма MCP брокер");
+    if(e == "bad url") return McpTr("неверный адрес", "bad address", "грешен адрес");
     return NetErrorText(e);
 }
 
 CString McpBrokerLinkText() {
     McpBrokerSettings b;
     McpLoadBroker(b);
-    if(!b.enabled) return "Связь с брокером: выключена";
-    if(!McpServerRunning()) return "Связь с брокером: НЕТ - MCP-сервер остановлен";
-    if(!g_broker || !g_broker->IsRunning()) return "Связь с брокером: не запущена (нажмите «Применить»)";
+    if(!b.enabled) return McpTr("Связь с брокером: выключена", "Broker link: off", "Връзка с брокера: изключена");
+    if(!McpServerRunning()) return McpTr("Связь с брокером: НЕТ - MCP-сервер остановлен", "Broker link: NO - the MCP server is stopped", "Връзка с брокера: НЯМА - MCP сървърът е спрян");
+    if(!g_broker || !g_broker->IsRunning()) return McpTr("Связь с брокером: не запущена (нажмите «Применить»)", "Broker link: not started (press Apply)", "Връзка с брокера: не е стартирана (натиснете «Приложи»)");
     long ago = g_broker->SecondsSinceAnswer();
     CString t;
     if(g_broker->LinkOk() && ago >= 0) {
         // a poll waits up to 25 s for work: an answer within 45 s is a live link
         if(ago < 45) {
-            return "Связь с брокером: есть";
+            return McpTr("Связь с брокером: есть", "Broker link: OK", "Връзка с брокера: има");
         }
-        t.Format("Связь с брокером: брокер молчит %ld с", ago);
+        t.Format(McpTr("Связь с брокером: брокер молчит %ld с", "Broker link: no answer for %ld s", "Връзка с брокера: брокерът мълчи %ld с"), ago);
         return t;
     }
-    t = "Связь с брокером: НЕТ - " + NetErrorText(g_broker->LastError());
+    t = CString(McpTr("Связь с брокером: НЕТ - ", "Broker link: NO - ", "Връзка с брокера: НЯМА - ")) + NetErrorText(g_broker->LastError());
     return t;  // retried every 10 s
 }
 
@@ -1461,19 +1478,19 @@ int McpBrokerRegState() {
 CString McpBrokerRegText() {
     McpBrokerSettings b;
     McpLoadBroker(b);
-    if(!b.enabled || !g_broker || !g_broker->IsRunning()) return "Регистрация: -";
+    if(!b.enabled || !g_broker || !g_broker->IsRunning()) return McpTr("Регистрация: -", "Registration: -", "Регистрация: -");
     CString name = Utf8ToCp1251(g_broker->BaseName()).c_str();
     CString t;
     switch(g_broker->Reg()) {
         case McpBroker::REG_PENDING:
             McpBrokerEffective(b);
-            return "Регистрация: ждёт подтверждения, код " + b.code;
+            return CString(McpTr("Регистрация: ждёт подтверждения, код ", "Registration: waiting for approval, code ", "Регистрация: чака одобрение, код ")) + b.code;
         case McpBroker::REG_ACTIVE:
-            return "Регистрация: подтверждена";
+            return McpTr("Регистрация: подтверждена", "Registration: approved", "Регистрация: одобрена");
         case McpBroker::REG_BLOCKED:
-            return "Регистрация: ЗАБЛОКИРОВАНА администратором";
+            return McpTr("Регистрация: ЗАБЛОКИРОВАНА администратором", "Registration: BLOCKED by the admin", "Регистрация: БЛОКИРАНА от администратора");
     }
-    return "Регистрация: нет ответа брокера";
+    return McpTr("Регистрация: нет ответа брокера", "Registration: no answer from the broker", "Регистрация: няма отговор от брокера");
 }
 
 // Every 2 s in the main thread (chat.cpp timer). Bases set up before 0.12.2 have no Folder in the ini: the broker

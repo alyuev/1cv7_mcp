@@ -125,6 +125,7 @@ class CMcpOptPage : public IPropertyPage {
         m_nDots = 0;
         CreateTips();
         Fill();
+        ApplyLanguage();
         SetTimer(m_hwnd, STATUS_TIMER, 1000, NULL);
         SetTimer(m_hwnd, PROBE_TIMER, 300, NULL);  // the flag is set but not applied yet: check the address at once
         McpTrace("Страница: Activate выполнен, окно=0x%08lX", (DWORD)m_hwnd);
@@ -175,7 +176,7 @@ class CMcpOptPage : public IPropertyPage {
         Read(s);
         CString bad = McpTokenProblem(s.token);
         if(!bad.IsEmpty()) {  // never save a setup that would run without a real token
-            MessageBoxA(m_hwnd, "Настройки не сохранены: " + bad + ".", "MCP-сервер", MB_OK | MB_ICONWARNING);
+            MessageBoxA(m_hwnd, CString(McpTr("Настройки не сохранены: ", "Settings not saved: ", "Настройките не са запазени: ")) + bad + ".", "MCP", MB_OK | MB_ICONWARNING);
             SetFocus(GetDlgItem(m_hwnd, IDC_TOKEN));
             return E_FAIL;
         }
@@ -183,7 +184,7 @@ class CMcpOptPage : public IPropertyPage {
         McpLoadBroker(b);
         ReadBroker(b);
         if(b.enabled && b.url.IsEmpty()) {
-            MessageBoxA(m_hwnd, "Настройки не сохранены: укажите адрес MCP-брокера.", "MCP", MB_OK | MB_ICONWARNING);
+            MessageBoxA(m_hwnd, McpTr("Настройки не сохранены: укажите адрес MCP-брокера.", "Settings not saved: enter the MCP broker address.", "Настройките не са запазени: въведете адреса на MCP брокера."), "MCP", MB_OK | MB_ICONWARNING);
             SetFocus(GetDlgItem(m_hwnd, IDC_B_URL));
             return E_FAIL;
         }
@@ -207,6 +208,7 @@ class CMcpOptPage : public IPropertyPage {
         if(McpServerRunning() && !need && s.logFile != old.logFile) McpServerSetLogPath(McpLogPath(s), FALSE);
         if(brokerChanged || need) m_brokerErr = McpBrokerApply();  // the broker answers through the server
         FillBroker();
+        if(McpLanguage(s) != McpLanguage(old)) ApplyLanguage();
         UpdateStatus();
         McpTrace("Страница: Apply выполнен");
         return S_OK;
@@ -233,6 +235,53 @@ class CMcpOptPage : public IPropertyPage {
     }
     static BOOL CALLBACK DefDlgProcStub(HWND, UINT, WPARAM, LPARAM) { return FALSE; }
 
+    // captions of the tab in the language of the component (the .rc has the Russian ones)
+    void ApplyLanguage() {
+        static const struct { int id; const char *ru, *en, *bg; } cap[] = {
+            {IDC_L_ADDR, "Адрес:", "Addr.:", "Адрес:"},
+            {IDC_L_PORT, "Порт:", "Port:", "Порт:"},
+            {IDC_L_TOKEN, "Токен:", "Token:", "Токен:"},
+            {IDC_GEN, "Новый токен", "New token", "Нов токен"},
+            {IDC_COPYCMD, "Скопировать для ИИ-агента", "Copy for the AI agent", "Копирай за ИИ агента"},
+            {IDC_ALLOWCODE, "Выполнять код 1С агентом", "Agent may run code", "Агентът изпълнява код"},
+            {IDC_AUTOSTART, "Запускать при загрузке", "Start on load", "Стартиране при зареждане"},
+            {IDC_CONFIRMEXIT, "Вопрос перед закрытием 1С", "Ask before closing", "Въпрос преди затваряне"},
+            {IDC_HIGHLIGHT, "Подсветка действий на формах", "Highlight actions on forms", "Осветяване на действията"},
+            {IDC_ACTIONWIN, "Окно действий ИИ", "AI actions window", "Прозорец с действия на ИИ"},
+            {IDC_BADGE, "Значок ИИ у панелей кнопок", "AI badge in the menu bar", "Значка ИИ в менюто"},
+            {IDC_BANNER, "Плашка с текущим действием", "Banner with the current action", "Лента с текущото действие"},
+            {IDC_L_PRODUCT, "Программа:", "Program:", "Програма:"},
+            {IDC_LOGLABEL, "Журнал:", "Log:", "Журнал:"},
+            {IDC_L_LANG, "Язык:", "Lang.:", "Език:"},
+            {IDC_L_LOGHINT, "Пусто - SYSLOG\\1cmcp.log базы; можно указать папку", "Empty - SYSLOG\\1cmcp.log of the base; a folder is fine too",
+             "Празно - SYSLOG\\1cmcp.log на базата; може и папка"},
+            {IDC_G_BROKER, "MCP-брокер (доступ к базе через сервер компании)", "MCP broker (access to the base through the company server)",
+             "MCP брокер (достъп до базата през сървъра на фирмата)"},
+            {IDC_B_ENABLED, "Подключаться к:", "Connect to:", "Свързване към:"},
+            {IDC_L_BNAME, "ID базы:", "Base ID:", "ID база:"},
+        };
+        for(int i = 0; i < (int)(sizeof(cap) / sizeof(cap[0])); i++)
+            SetDlgItemTextA(m_hwnd, cap[i].id, McpTr(cap[i].ru, cap[i].en, cap[i].bg));
+        HWND cb = GetDlgItem(m_hwnd, IDC_LANG);
+        if(cb) {
+            int sel = (int)SendMessageA(cb, CB_GETCURSEL, 0, 0);
+            SendMessageA(cb, CB_RESETCONTENT, 0, 0);
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)McpTr("Авто", "Auto", "Авто"));
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "Русский");
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "English");
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "Български");
+            if(sel >= 0) SendMessageA(cb, CB_SETCURSEL, sel, 0);
+        }
+        SetDlgItemTextA(m_hwnd, IDC_INIPATH, CString(McpTr("Файл настроек: ", "Settings file: ", "Файл с настройки: ")) + McpSettingsPath());
+        SetDlgItemTextA(m_hwnd, IDC_VERSION, CString(McpTr("Сервер MCP для ИИ-агентов", "MCP server for AI agents",
+                                                           "MCP сървър за ИИ агенти")) + " (1cmcp " MCP_VERSION ")");
+        if(m_tip) {  // the tooltips are made again in the new language
+            DestroyWindow(m_tip);
+            m_tip = NULL;
+        }
+        CreateTips();
+        UpdateStatus();
+    }
     void Fill() {
         McpSettings s;
         McpLoadSettings(s);
@@ -249,8 +298,11 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_CONFIRMEXIT, s.confirmExit ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextA(m_hwnd, IDC_LOGFILE, s.logFile);
         SetDlgItemTextA(m_hwnd, IDC_PRODUCT, McpProduct(s));
-        SetDlgItemTextA(m_hwnd, IDC_INIPATH, "Файл настроек: " + McpSettingsPath());
-        SetDlgItemTextA(m_hwnd, IDC_VERSION, "Сервер MCP для ИИ-агентов (1cmcp " MCP_VERSION ")");
+        {
+            CString l = s.language;
+            l.MakeLower();
+            SendDlgItemMessageA(m_hwnd, IDC_LANG, CB_SETCURSEL, l == "ru" ? 1 : l == "en" ? 2 : l == "bg" ? 3 : 0, 0);
+        }
         m_filling = FALSE;
         FillBroker();
         m_dirty = FALSE;
@@ -315,6 +367,10 @@ class CMcpOptPage : public IPropertyPage {
             pr.TrimLeft();
             pr.TrimRight();
             s.product = pr == McpDefaultProduct() ? CString() : pr;  // the default is not written: it follows the configuration
+        }
+        {
+            int li = (int)SendDlgItemMessageA(m_hwnd, IDC_LANG, CB_GETCURSEL, 0, 0);
+            s.language = li == 1 ? "ru" : li == 2 ? "en" : li == 3 ? "bg" : "";
         }
         GetDlgItemTextA(m_hwnd, IDC_LOGFILE, buf, sizeof(buf));
         s.logFile = buf;
@@ -415,13 +471,13 @@ class CMcpOptPage : public IPropertyPage {
         CString st;
         McpSettings run;
         if(McpRunningSettings(run)) {
-            st = "Работает: " + McpServerUrl();
+            st = CString(McpTr("Работает: ", "Running: ", "Работи: ")) + McpServerUrl();
             CString diff = RunDiff(run);
             if(!diff.IsEmpty())
-                st += "\r\nЗапущен из кода 1С с другими параметрами: " + diff;
+                st += CString(McpTr("\r\nЗапущен из кода с другими параметрами: ", "\r\nStarted from code with other parameters: ", "\r\nСтартиран от код с други параметри: ")) + diff;
         } else
-            st = "Сервер остановлен";
-        if(!m_lastErr.IsEmpty()) st += "\r\nОшибка: " + m_lastErr;
+            st = McpTr("Сервер остановлен", "Server stopped", "Сървърът е спрян");
+        if(!m_lastErr.IsEmpty()) st += CString(McpTr("\r\nОшибка: ", "\r\nError: ", "\r\nГрешка: ")) + m_lastErr;
         {
             McpBrokerSettings b;
             McpLoadBroker(b);
@@ -436,10 +492,10 @@ class CMcpOptPage : public IPropertyPage {
                 BOOL on = IsDlgButtonChecked(m_hwnd, IDC_B_ENABLED) == BST_CHECKED;
                 BOOL applied = b.enabled && b.url == u && McpBrokerLinkState() != 0;
                 if(on && !u.IsEmpty() && !applied && m_probe != 0 && m_probeUrl == u) {
-                    const char* act = b.key.IsEmpty() ? "нажмите «Зарегистрировать»" : "нажмите «Применить»";
-                    if(m_probe == 3) link = "Связь с брокером: проверяю адрес...", probeDot = 0;
-                    else if(m_probe == 1) link = CString("Связь с брокером: адрес отвечает - ") + act, probeDot = 1;
-                    else link = "Связь с брокером: НЕТ - " + m_probeErr, probeDot = 2;
+                    const char* act = b.key.IsEmpty() ? McpTr("нажмите «Зарегистрировать»", "press Register", "натиснете «Регистрирай»") : McpTr("нажмите «Применить»", "press Apply", "натиснете «Приложи»");
+                    if(m_probe == 3) link = McpTr("Связь с брокером: проверяю адрес...", "Broker link: checking the address...", "Връзка с брокера: проверявам адреса..."), probeDot = 0;
+                    else if(m_probe == 1) link = CString(McpTr("Связь с брокером: адрес отвечает - ", "Broker link: the address answers - ", "Връзка с брокера: адресът отговаря - ")) + act, probeDot = 1;
+                    else link = CString(McpTr("Связь с брокером: НЕТ - ", "Broker link: NO - ", "Връзка с брокера: НЯМА - ")) + m_probeErr, probeDot = 2;
                 }
             }
             if(!m_brokerErr.IsEmpty() && link.Find(m_brokerErr) < 0) link += " (" + m_brokerErr + ")";
@@ -456,16 +512,26 @@ class CMcpOptPage : public IPropertyPage {
             SetDot(IDC_DOT_REG, regC[rs >= 0 && rs <= 3 ? rs : 0]);
             {
                 BOOL regd = !b.key.IsEmpty();  // the key is made on the first registration
-                const char* cap = regd ? "Перерегистрировать" : "Зарегистрировать";
+                const char* cap = regd ? McpTr("Перерегистрировать", "Register again", "Нова регистрация") : McpTr("Зарегистрировать", "Register", "Регистрирай");
                 char curb[64];
                 GetDlgItemTextA(m_hwnd, IDC_B_NEWKEY, curb, sizeof(curb));
                 if(strcmp(cap, curb) != 0) {
                     SetDlgItemTextA(m_hwnd, IDC_B_NEWKEY, cap);
-                    m_tipReg = regd ? "Зарегистрировать базу на брокере заново: компонента создаст новый секретный ключ и "
-                                      "код сопряжения, брокер увидит новую заявку, администратор должен будет подтвердить "
-                                      "её снова. Нужно, если базу удалили на брокере или ключ мог попасть к посторонним."
-                                    : "Отправить заявку на брокер по указанному адресу. Администратор брокера сверит код "
-                                      "(он появится в строке «Регистрация») и подтвердит базу.";
+                    m_tipReg = regd ? McpTr("Зарегистрировать базу на брокере заново: компонента создаст новый секретный ключ и "
+                                            "код сопряжения, брокер увидит новую заявку, администратор должен будет подтвердить "
+                                            "её снова. Нужно, если базу удалили на брокере или ключ мог попасть к посторонним.",
+                                            "Register the base on the broker again: a new secret key and pairing code, the broker sees "
+                                            "a new request, the admin approves it again. Needed if the base was deleted on the broker "
+                                            "or the key may have leaked.",
+                                            "Нова регистрация на базата в брокера: нов таен ключ и код, брокерът вижда нова заявка, "
+                                            "администраторът я одобрява отново. Нужно е, ако базата е изтрита в брокера или ключът "
+                                            "може да е изтекъл.")
+                                    : McpTr("Отправить заявку на брокер по указанному адресу. Администратор брокера сверит код "
+                                            "(он появится в строке «Регистрация») и подтвердит базу.",
+                                            "Send a request to the broker at this address. The broker admin checks the code (shown "
+                                            "in the Registration line) and approves the base.",
+                                            "Изпращане на заявка към брокера на този адрес. Администраторът сверява кода (вижда се "
+                                            "на реда «Регистрация») и одобрява базата.");
                     SetTipText(IDC_B_NEWKEY, m_tipReg);
                 }
             }
@@ -476,7 +542,7 @@ class CMcpOptPage : public IPropertyPage {
             if(e.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, e.code);  // appears after the first connection
         }
         // a short word next to the dot; the full text is the tooltip of the word and of the dot
-        CString word = !m_lastErr.IsEmpty() ? "Ошибка" : McpServerRunning() ? "Работает" : "Остановлен";
+        CString word = !m_lastErr.IsEmpty() ? McpTr("Ошибка", "Error", "Грешка") : McpServerRunning() ? McpTr("Работает", "Running", "Работи") : McpTr("Остановлен", "Stopped", "Спрян");
         char old[1024];
         GetDlgItemTextA(m_hwnd, IDC_STATUS, old, sizeof(old));
         if(word != old) SetDlgItemTextA(m_hwnd, IDC_STATUS, word);  // no flicker every second
@@ -485,7 +551,7 @@ class CMcpOptPage : public IPropertyPage {
             SetTipText(IDC_STATUS, m_tipState);
             SetTipText(IDC_DOT_SERVER, m_tipState);
         }
-        const char* bt = McpServerRunning() ? "Остановить" : "Запустить";
+        const char* bt = McpServerRunning() ? McpTr("Остановить", "Stop", "Спри") : McpTr("Запустить", "Start", "Стартирай");
         GetDlgItemTextA(m_hwnd, IDC_STARTSTOP, old, sizeof(old));
         if(strcmp(bt, old) != 0) SetDlgItemTextA(m_hwnd, IDC_STARTSTOP, bt);
     }
@@ -573,22 +639,54 @@ class CMcpOptPage : public IPropertyPage {
         SendMessageA(tip, TTM_SETMAXTIPWIDTH, 0, 320);
         SendMessageA(tip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 15000);
         AddTip(tip, IDC_COPYCMD,
-               "Копирует в буфер обмена всё, что нужно ИИ-агенту для подключения к этой базе: адрес сервера, токен, "
-               "команду для Claude Code и настройку для других MCP-клиентов (Claude Desktop, Cursor, VS Code и др.). "
-               "Можно вставить агенту прямо в чат.");
-        AddTip(tip, IDC_GEN, "Создать новый токен. Старый перестанет работать после «Применить»: агентам нужно будет "
-                             "передать новый.");
-        AddTip(tip, IDC_STARTSTOP, "Запустить или остановить MCP-сервер в этом сеансе 1С.");
-        AddTip(tip, IDC_LOGBROWSE, "Выбрать файл журнала вызовов.");
+               McpTr("Копирует в буфер обмена всё, что нужно ИИ-агенту для подключения к этой базе: адрес сервера, токен, "
+                     "команду для Claude Code и настройку для других MCP-клиентов (Claude Desktop, Cursor, VS Code и др.). "
+                     "Можно вставить агенту прямо в чат.",
+                     "Copies everything an AI agent needs to connect to this base: the server address, the token, the command "
+                     "for Claude Code and the setup for other MCP clients (Claude Desktop, Cursor, VS Code...). Paste it to the agent.",
+                     "Копира всичко, което е нужно на ИИ агента, за да се свърже с тази база: адреса на сървъра, токена, "
+                     "командата за Claude Code и настройката за други MCP клиенти. Може да се постави на агента в чата."));
+        AddTip(tip, IDC_GEN, McpTr("Создать новый токен. Старый перестанет работать после «Применить»: агентам нужно будет "
+                                   "передать новый.",
+                                   "Make a new token. The old one stops working after Apply: give the new one to the agents.",
+                                   "Създаване на нов токен. Старият спира да работи след «Приложи»: дайте новия на агентите."));
+        AddTip(tip, IDC_STARTSTOP, McpTr("Запустить или остановить MCP-сервер в этом сеансе.",
+                                         "Start or stop the MCP server in this session.",
+                                         "Стартиране или спиране на MCP сървъра в тази сесия."));
+        AddTip(tip, IDC_LOGBROWSE, McpTr("Выбрать файл журнала вызовов.", "Choose the call log file.", "Избор на файла с журнала."));
+        AddTip(tip, IDC_LANG, McpTr("Язык окон компоненты: эта вкладка, окно AI, окно действий, плашки. Авто - как в Windows.",
+                                    "Language of the component's windows: this tab, the AI window, the actions window, the badges. "
+                                    "Auto - as in Windows.",
+                                    "Език на прозорците на компонентата: този раздел, прозорецът AI, прозорецът с действия. "
+                                    "Авто - както в Windows."));
+        AddTip(tip, IDC_ACTIONWIN, McpTr("Окно с вызовами ИИ-агента и их результатом - для администратора. У пользователей лучше "
+                                         "выключить.",
+                                         "A window with the AI agent's calls and their results - for the admin. Better off for users.",
+                                         "Прозорец с извикванията на ИИ агента и резултата им - за администратора. За потребителите е "
+                                         "по-добре изключен."));
 #ifdef IDC_B_NEWKEY
         AddTip(tip, IDC_B_NEWKEY, "-");  // the text depends on the state, see UpdateStatus
-        AddTip(tip, IDC_TOKEN, "Пароль этого MCP-сервера: ИИ-агент передаёт его в заголовке Authorization. «Новый токен» - сменить "
-                               "(старые настройки агентов перестанут работать).");
-        AddTip(tip, IDC_PRODUCT, "Как пользователи называют программу. ИИ-агент называет её так и никогда не упоминает "
-                                 "платформу. По умолчанию - синоним конфигурации без номера версии.");
-        AddTip(tip, IDC_B_NAME, "ID базы на брокере: часть адреса /mcp/<имя> и имени 1c-<имя> у ИИ-агента. Латиница, "
-                                "цифры, - и _; пробел заменится на -. Администратор брокера может его изменить при подтверждении.");
-        AddTip(tip, IDC_B_ENABLED, "База сама подключается к брокеру по этому адресу (входящие порты не нужны).");
+        AddTip(tip, IDC_TOKEN, McpTr("Пароль этого MCP-сервера: ИИ-агент передаёт его в заголовке Authorization. «Новый токен» - "
+                                     "сменить (старые настройки агентов перестанут работать).",
+                                     "Password of this MCP server: the AI agent sends it in the Authorization header. "
+                                     "«New token» changes it (old agent setups stop working).",
+                                     "Парола на този MCP сървър: ИИ агентът я изпраща в заглавката Authorization. «Нов токен» - "
+                                     "смяна (старите настройки на агентите спират да работят)."));
+        AddTip(tip, IDC_PRODUCT, McpTr("Как пользователи называют программу. ИИ-агент называет её так и никогда не упоминает "
+                                       "платформу. По умолчанию - синоним конфигурации без номера версии.",
+                                       "How the users call the program. The AI agent uses this name and never names the platform. "
+                                       "Default - the configuration name without the version.",
+                                       "Как потребителите наричат програмата. ИИ агентът я нарича така и никога не споменава "
+                                       "платформата. По подразбиране - името на конфигурацията без версията."));
+        AddTip(tip, IDC_B_NAME, McpTr("ID базы на брокере: часть адреса /mcp/<имя> и имени 1c-<имя> у ИИ-агента. Латиница, "
+                                      "цифры, - и _; пробел заменится на -. Администратор брокера может его изменить при подтверждении.",
+                                      "Base ID on the broker. Latin letters, digits, - and _; a space becomes -. The broker admin "
+                                      "may change it when approving.",
+                                      "ID на базата в брокера. Латиница, цифри, - и _; интервалът става -. Администраторът на "
+                                      "брокера може да го промени при одобрението."));
+        AddTip(tip, IDC_B_ENABLED, McpTr("База сама подключается к брокеру по этому адресу (входящие порты не нужны).",
+                                         "The base connects to the broker at this address by itself (no incoming ports needed).",
+                                         "Базата сама се свързва с брокера на този адрес (не са нужни входящи портове)."));
 #endif
     }
     void OnCommand(int id, int code) {
@@ -611,6 +709,9 @@ class CMcpOptPage : public IPropertyPage {
                     SetDirty();
                     Preview(id, IsDlgButtonChecked(m_hwnd, id) == BST_CHECKED);
                 }
+                break;
+            case IDC_LANG:
+                if(code == CBN_SELCHANGE) SetDirty();
                 break;
             case IDC_PRODUCT:
             case IDC_LOGFILE:
@@ -637,7 +738,7 @@ class CMcpOptPage : public IPropertyPage {
                     McpLoadBroker(b);
                     ReadBroker(b);
                     if(b.url.IsEmpty()) {
-                        MessageBoxA(m_hwnd, "Укажите адрес брокера в поле «Подключаться к:».", "MCP", MB_OK | MB_ICONWARNING);
+                        MessageBoxA(m_hwnd, McpTr("Укажите адрес брокера в поле «Подключаться к:».", "Enter the broker address in «Connect to:».", "Въведете адреса на брокера в «Свързване към:»."), "MCP", MB_OK | MB_ICONWARNING);
                         SetFocus(GetDlgItem(m_hwnd, IDC_B_URL));
                         break;
                     }
@@ -649,8 +750,12 @@ class CMcpOptPage : public IPropertyPage {
                     break;
                 }
                 if(MessageBoxA(m_hwnd,
-                               "Зарегистрировать базу на брокере заново? Брокер увидит её как новую заявку, "
-                               "администратору нужно будет подтвердить её снова (по новому коду).",
+                               McpTr("Зарегистрировать базу на брокере заново? Брокер увидит её как новую заявку, "
+                                     "администратору нужно будет подтвердить её снова (по новому коду).",
+                                     "Register the base on the broker again? The broker sees a new request; the admin has to "
+                                     "approve it again (with the new code).",
+                                     "Нова регистрация на базата в брокера? Брокерът ще види нова заявка; администраторът трябва "
+                                     "да я одобри отново (с новия код)."),
                                "MCP", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                     McpBrokerSettings b;
                     McpLoadBroker(b);

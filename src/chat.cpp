@@ -3,6 +3,7 @@
 // Main thread only, except OnBrokerChat / AskThread (they only post messages). Source encoding: CP1251.
 #include "StdAfx.h"
 #include "chat.h"
+#include "mcp_page.h"
 #include "notice.h"
 #include "textconv.h"
 #include "json.h"
@@ -169,12 +170,12 @@ static void Send() {
     t.TrimRight();
     if(t.IsEmpty()) return;
     if(!McpBrokerChatReady()) {
-        Append("", "Нет связи с MCP-брокером (Сервис > Параметры > MCP). Запрос не отправлен.");
+        Append("", McpTr("Нет связи с MCP-брокером (Сервис > Параметры > MCP). Запрос не отправлен.", "No link to the MCP broker (Service > Options > MCP). The request was not sent.", "Няма връзка с MCP брокера (Сервиз > Параметри > MCP). Заявката не е изпратена."));
         return;
     }
-    Append("Вы", t);
+    Append(McpTr("Вы", "You", "Вие"), t);
     SetWindowTextA(g_input, "");
-    SetState("Отправляю...");
+    SetState(McpTr("Отправляю...", "Sending...", "Изпращам..."));
     g_waiting = true;
     AskJob* j = new AskJob;
     j->text = Cp1251ToUtf8((LPCSTR)t);
@@ -261,7 +262,7 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if(msg == WM_CHAT_ASKED) {
         std::string* s = (std::string*)lp;
         if(!s->empty() && (*s)[0] == '!') {
-            Append("", CString("Не удалось отправить запрос: ") + Utf8ToCp1251(s->substr(1)).c_str());
+            Append("", CString(McpTr("Не удалось отправить запрос: ", "Could not send the request: ", "Заявката не беше изпратена: ")) + Utf8ToCp1251(s->substr(1)).c_str());
             SetState("");
             g_waiting = false;
         } else {
@@ -272,11 +273,15 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if(v.get("nobody").asBool(false))
                 SetState("");  // the broker answered in the window itself: the base is not held by anybody
             else if(l.isArr() && l.size() > 0)
-                SetState("Запрос отправлен, агент слушает - сейчас возьмёт.");
+                SetState(McpTr("Запрос отправлен, агент слушает - сейчас возьмёт.", "Request sent, an agent is listening - it will take it now.", "Заявката е изпратена, агентът слуша - ще я поеме веднага."));
             else {
-                SetState("Запрос ждёт агента.");
-                Append("", "Сейчас ни один ИИ-агент не слушает запросы этой базы. Запрос подождёт до часа. Попросите "
-                           "ИИ-агента: «слушай запросы из окна AI».");
+                SetState(McpTr("Запрос ждёт агента.", "The request is waiting for an agent.", "Заявката чака агент."));
+                Append("", McpTr("Сейчас ни один ИИ-агент не слушает запросы этой базы. Запрос подождёт до часа. Попросите "
+                                 "ИИ-агента: «слушай запросы из окна AI».",
+                                 "No AI agent is listening to this base now. The request waits up to an hour. Ask an AI agent: "
+                                 "«listen to the AI window requests».",
+                                 "В момента нито един ИИ агент не слуша заявките на тази база. Заявката чака до един час. Помолете "
+                                 "ИИ агента: «слушай заявките от прозореца AI»."));
             }
         }
         delete s;
@@ -296,10 +301,10 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 Append("AI", text);
                 if(kind == "done") {
                     g_waiting = false;
-                    SetState("Готово.");
+                    SetState(McpTr("Готово.", "Done.", "Готово."));
                     FlashWindow(g_win, TRUE);
                 } else
-                    SetState("Агент работает...");
+                    SetState(McpTr("Агент работает...", "The agent is working...", "Агентът работи..."));
             }
         }
         delete s;
@@ -361,15 +366,19 @@ static void Create() {
     g_input = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 0, 0, 10,
                               10, g_win, (HMENU)ID_INPUT, g_hInstDll, NULL);
-    g_send = CreateWindowA("BUTTON", "Отправить", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10,
+    g_send = CreateWindowA("BUTTON", McpTr("Отправить", "Send", "Изпрати"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10,
                            g_win, (HMENU)ID_SEND, g_hInstDll, NULL);
     SendMessage(g_hist, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_state, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_input, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_send, WM_SETFONT, (WPARAM)g_font, 0);
     g_inputProc = (WNDPROC)SetWindowLong(g_input, GWL_WNDPROC, (LONG)InputProc);
-    Append("", "Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
-               "ИИ-агент, который слушает запросы этой базы.");
+    Append("", McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
+                     "ИИ-агент, который слушает запросы этой базы.",
+                     "Write what to do in this base and press Enter (Shift+Enter - new line). An AI agent that listens to this "
+                     "base will do it.",
+                     "Напишете какво да се направи в тази база и натиснете Enter (Shift+Enter - нов ред). Заявката ще изпълни "
+                     "ИИ агент, който слуша заявките на тази база."));
     Layout();
 }
 

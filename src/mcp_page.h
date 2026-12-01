@@ -21,6 +21,10 @@ struct McpSettings {
 CString McpDefaultProduct();                // the configuration synonym without the version: "AccuCore System v4.0" -> "AccuCore System"
 CString McpProduct(const McpSettings& s);   // the effective one
 CString McpLanguage(const McpSettings& s);  // the effective one
+// language of the component's own windows (options tab, AI window, notes): the saved setting, else Windows
+CString McpUiLang();
+// the text in the language of the component's windows; all three are CP1251
+const char* McpTr(const char* ru, const char* en, const char* bg);
 CString McpLogPath(const McpSettings& s);   // the effective call log file (relative = to the infobase folder)
 CString McpDefaultLogPath();
 BOOL McpServerSetLogPath(const CString& path, BOOL save);  // while running too; save = write to 1cmcp.ini

@@ -21,6 +21,15 @@
 #define IDC_BANNER 3119
 #define IDC_CONFIRMEXIT 3120
 #define IDC_PRODUCT 3122
+#define IDC_L_ADDR 3130
+#define IDC_L_PORT 3131
+#define IDC_L_TOKEN 3132
+#define IDC_L_PRODUCT 3133
+#define IDC_L_LOGHINT 3134
+#define IDC_G_BROKER 3135
+#define IDC_L_BNAME 3136
+#define IDC_L_LANG 3137
+#define IDC_LANG 3138
 // "MCP-broker" page
 #define IDD_BROKER_PAGE 3200
 #define IDC_B_ENABLED 3201
