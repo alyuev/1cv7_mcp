@@ -270,7 +270,14 @@ class CMcpOptPage : public IPropertyPage {
             SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "Русский");
             SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "English");
             SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "Български");
-            if(sel >= 0) SendMessageA(cb, CB_SETCURSEL, sel, 0);
+            if(sel < 0) {  // the first fill: the list was still empty when Fill() chose the item
+                McpSettings ls;
+                McpLoadSettings(ls);
+                CString l = ls.language;
+                l.MakeLower();
+                sel = l == "ru" ? 1 : l == "en" ? 2 : l == "bg" ? 3 : 0;
+            }
+            SendMessageA(cb, CB_SETCURSEL, sel, 0);
         }
         SetDlgItemTextA(m_hwnd, IDC_INIPATH, CString(McpTr("Файл настроек: ", "Settings file: ", "Файл с настройки: ")) + McpSettingsPath());
         SetDlgItemTextA(m_hwnd, IDC_VERSION, CString(McpTr("Сервер MCP для ИИ-агентов", "MCP server for AI agents",
