@@ -22,6 +22,7 @@ struct McpBrokerConfig {
     std::string computer;
     std::string info;      // free text: folder, configuration
     std::string version;
+    std::string folder;    // folder of the infobase: the broker binds the key to it
 };
 
 enum McpBrokerState {
@@ -55,6 +56,11 @@ class McpBroker {
     bool Ask(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err);
     static void SetChatHandler(McpBrokerChatFn fn) { s_chat = fn; }
 
+    // folder the key belongs to, as the broker said at the registration (UTF-8; "" = not known yet);
+    // Foreign(): the broker refused the key - it belongs to another folder (this base is a copy)
+    std::string OwnerFolder();
+    bool Foreign() const { return m_foreign != 0; }
+
   private:
     static unsigned __stdcall Thread(void* p);
     static unsigned __stdcall CallThread(void* p);
@@ -73,7 +79,9 @@ class McpBroker {
     LONG m_calls;
     LONG m_linkOk;
     LONG m_reg;
-    LONG m_lastAnswer;  // GetTickCount() of the last HTTP answer, 0 = none
+    LONG m_lastAnswer;
+    LONG m_foreign;
+    std::string m_owner;  // GetTickCount() of the last HTTP answer, 0 = none
     void* m_inet;   // HINTERNET
     CRITICAL_SECTION m_cs;
     std::string m_err, m_name;

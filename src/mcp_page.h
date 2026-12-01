@@ -52,7 +52,12 @@ struct McpBrokerSettings {
     CString name;  // wanted base name on the broker
     CString key;   // agent key (secret), generated
     CString code;  // pairing code, generated with the key
+    CString folder;  // infobase folder the key was made for (a copy of the base keeps the ini, not the folder)
 };
+// key / pairing code / wanted ID really used here: the saved ones, or - in a copy of the base (other folder than
+// Folder) - derived from the saved key and this folder, the same every time the base is copied again
+void McpBrokerEffective(McpBrokerSettings& b);
+BOOL McpBrokerIsCopy(const McpBrokerSettings& b);
 void McpLoadBroker(McpBrokerSettings& b);
 BOOL McpSaveBroker(const McpBrokerSettings& b);
 void McpBrokerNewKey(McpBrokerSettings& b);  // new key + pairing code (the base registers again)

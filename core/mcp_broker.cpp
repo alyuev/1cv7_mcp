@@ -16,6 +16,7 @@
 
 McpBroker::McpBroker()
     : m_server(NULL), m_thread(NULL), m_stop(NULL), m_state(MCPB_OFF), m_calls(0), m_linkOk(0), m_reg(REG_UNKNOWN), m_lastAnswer(0), m_inet(NULL), m_port(0), m_https(true) {
+    m_foreign = 0;
     InitializeCriticalSection(&m_cs);
 }
 
@@ -179,6 +180,13 @@ static std::string StatusOf(const std::string& resp) {
 
 McpBrokerChatFn McpBroker::s_chat = NULL;
 
+std::string McpBroker::OwnerFolder() {
+    EnterCriticalSection(&m_cs);
+    std::string r = m_owner;
+    LeaveCriticalSection(&m_cs);
+    return r;
+}
+
 bool McpBroker::Ask(const std::string& text, const std::string& user, std::string& resp, std::string& err) {
     if(!m_thread) {
         err = "not running";
@@ -220,7 +228,22 @@ void McpBroker::Run() {
             r.set("code", JVal::string(m_cfg.code));
             r.set("info", JVal::string(m_cfg.info));
             r.set("version", JVal::string(m_cfg.version));
+            r.set("folder", JVal::string(m_cfg.folder));
             int st = Http("POST", "/agent/register", r.dump(), resp, err, 20000);
+            if(st == 409) {  // the key of another base folder: this base is a copy (the main thread switches the key)
+                JVal fv;
+                std::string fe;
+                JVal::parse(resp, fv, fe);
+                EnterCriticalSection(&m_cs);
+                m_owner = fv.get("folder").asStr();
+                m_err = "key of another base folder";
+                LeaveCriticalSection(&m_cs);
+                InterlockedExchange(&m_foreign, 1);
+                InterlockedExchange(&m_state, MCPB_BLOCKED);
+                InterlockedExchange(&m_reg, REG_BLOCKED);
+                wait = 30000;
+                continue;
+            }
             if(st != 200) {
                 InterlockedExchange(&m_state, MCPB_CONNECTING);
                 if(st) { char b[32]; sprintf(b, "HTTP %d", st); err = b; }
@@ -233,6 +256,7 @@ void McpBroker::Run() {
             JVal::parse(resp, v, pe);
             EnterCriticalSection(&m_cs);
             m_name = v.get("name").asStr();
+            m_owner = v.get("folder").asStr();
             m_err.erase();
             LeaveCriticalSection(&m_cs);
             std::string rs = v.get("status").asStr();

@@ -312,8 +312,10 @@ static void OnBrokerChat(const std::string& json) {
     if(!g_rcv || !PostMessage(g_rcv, WM_CHAT_IN, 0, (LPARAM)s)) delete s;
 }
 
+void McpBrokerSync();
 static VOID CALLBACK PokeTimer(HWND, UINT, UINT, DWORD) {
     McpNoticePoke();
+    McpBrokerSync();
 }
 
 void McpChatInit() {

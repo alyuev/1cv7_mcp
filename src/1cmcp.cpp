@@ -13,6 +13,11 @@
 #include "ui.h"
 #include "msgwin.h"
 #include "chat.h"
+#if !defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0400
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0400
+#endif
+#include <wincrypt.h>
 #include "notice.h"
 #include "mcp_log.h"
 #include "mcp_broker.h"
@@ -1203,7 +1208,8 @@ CString McpTokenProblem(const CString& token) {
 }
 
 // ---------------------------------------------------------------- MCP broker (outgoing connection)
-static McpBroker* g_broker = NULL;  // never deleted: its threads may outlive the 1C object
+static McpBroker* g_broker = NULL;
+static bool g_brokerDerived = false;  // connected with the key of a copy (derived), not the saved one  // never deleted: its threads may outlive the 1C object
 
 static CString PairCode() {
     typedef BOOLEAN(WINAPI * PGenRandom)(PVOID, ULONG);
@@ -1239,6 +1245,8 @@ void McpLoadBroker(McpBrokerSettings& b) {
     b.key = buf;
     GetPrivateProfileStringA("Broker", "Code", "", buf, sizeof(buf), p);
     b.code = buf;
+    GetPrivateProfileStringA("Broker", "Folder", "", buf, sizeof(buf), p);
+    b.folder = buf;
 }
 
 BOOL McpSaveBroker(const McpBrokerSettings& b) {
@@ -1248,12 +1256,65 @@ BOOL McpSaveBroker(const McpBrokerSettings& b) {
            WritePrivateProfileStringA("Broker", "Url", b.url, p) &&
            WritePrivateProfileStringA("Broker", "Name", b.name, p) &&
            WritePrivateProfileStringA("Broker", "Key", b.key.IsEmpty() ? NULL : (LPCSTR)b.key, p) &&
-           WritePrivateProfileStringA("Broker", "Code", b.code.IsEmpty() ? NULL : (LPCSTR)b.code, p);
+           WritePrivateProfileStringA("Broker", "Code", b.code.IsEmpty() ? NULL : (LPCSTR)b.code, p) &&
+           WritePrivateProfileStringA("Broker", "Folder", b.folder.IsEmpty() ? NULL : (LPCSTR)b.folder, p);
+}
+
+static CString NormFolder(CString f) {
+    f.TrimLeft();
+    f.TrimRight();
+    f.Replace('/', '\\');
+    f.TrimRight('\\');
+    f.MakeLower();
+    return f;
+}
+
+static CString Sha1Hex(const CString& s) {
+    CString r;
+    HCRYPTPROV h = 0;
+    HCRYPTHASH hh = 0;
+    if(CryptAcquireContextA(&h, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
+        if(CryptCreateHash(h, CALG_SHA1, 0, 0, &hh)) {
+            BYTE v[20];
+            DWORD n = sizeof(v);
+            if(CryptHashData(hh, (const BYTE*)(LPCSTR)s, s.GetLength(), 0) && CryptGetHashParam(hh, HP_HASHVAL, v, &n, 0))
+                for(DWORD i = 0; i < n; i++) {
+                    char x[3];
+                    sprintf(x, "%02x", v[i]);
+                    r += x;
+                }
+            CryptDestroyHash(hh);
+        }
+        CryptReleaseContext(h, 0);
+    }
+    return r;
+}
+
+BOOL McpBrokerIsCopy(const McpBrokerSettings& b) {
+    return !b.folder.IsEmpty() && !b.key.IsEmpty() && NormFolder(b.folder) != NormFolder(BaseDir());
+}
+
+void McpBrokerEffective(McpBrokerSettings& b) {
+    if(!McpBrokerIsCopy(b)) return;
+    CString h = Sha1Hex(b.key + "|" + NormFolder(BaseDir()));
+    if(h.GetLength() < 40) return;
+    static const char abc[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    CString code;
+    for(int i = 0; i < 6; i++) {
+        if(i == 3) code += '-';
+        int v = 0;
+        sscanf((LPCSTR)h.Mid(i * 2, 2), "%x", &v);
+        code += abc[v % 32];
+    }
+    b.key = "c" + h + Sha1Hex(h + b.key).Left(8);  // 49 chars, secret like the key it is made from
+    b.code = code;
+    b.name += "-copy";
 }
 
 void McpBrokerNewKey(McpBrokerSettings& b) {
     b.key = RandomToken();
     b.code = PairCode();
+    b.folder = BaseDir();  // the key belongs to this folder; a copy of the base derives its own
 }
 
 // (Re)connect to the broker according to the saved settings. Main thread.
@@ -1267,6 +1328,8 @@ CString McpBrokerApply() {
         McpSaveBroker(b);
     }
     if(!McpServerRunning()) return "MCP-сервер остановлен";
+    g_brokerDerived = McpBrokerIsCopy(b) != 0;
+    McpBrokerEffective(b);  // a copy of the base: its own key, derived from the key and its folder
     McpBrokerConfig c;
     c.url = (LPCSTR)b.url;
     c.key = (LPCSTR)b.key;
@@ -1279,6 +1342,7 @@ CString McpBrokerApply() {
     c.computer = Cp1251ToUtf8(cn);
     c.info = Cp1251ToUtf8((LPCSTR)("Каталог ИБ: " + BaseDir() + "; пользователь: " + EvalString("ИмяПользователя()")));
     c.version = MCP_VERSION;
+    c.folder = Cp1251ToUtf8((LPCSTR)BaseDir());
     if(!g_broker) g_broker = new McpBroker();
     if(!g_broker->Start(c, g_server)) return "неверный адрес брокера";
     return CString();
@@ -1362,6 +1426,7 @@ CString McpBrokerRegText() {
     CString t;
     switch(g_broker->Reg()) {
         case McpBroker::REG_PENDING:
+            McpBrokerEffective(b);
             return "Регистрация: ждёт подтверждения, код " + b.code;
         case McpBroker::REG_ACTIVE:
             return "Регистрация: подтверждена";
@@ -1369,6 +1434,26 @@ CString McpBrokerRegText() {
             return "Регистрация: ЗАБЛОКИРОВАНА администратором";
     }
     return "Регистрация: нет ответа брокера";
+}
+
+// Every 2 s in the main thread (chat.cpp timer). Bases set up before 0.12.2 have no Folder in the ini: the broker
+// knows it (the folder the key was registered from) - save it. Refused as a copy: switch to the derived key.
+void McpBrokerSync() {
+    // the answer about the derived key of a copy names the copy's own folder: not the folder of the saved key
+    if(!g_broker || !g_broker->IsRunning() || g_brokerDerived) return;
+    std::string owner = g_broker->OwnerFolder();
+    if(owner.empty()) return;
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    if(!b.folder.IsEmpty()) return;  // already known (a copy refused even so: leave it to the admin)
+    b.folder = Utf8ToCp1251(owner).c_str();
+    McpSaveBroker(b);
+    if(g_broker->Foreign()) {
+        CString e = McpBrokerApply();
+        if(pBkEndUI)
+            pBkEndUI->DoMessageLine("1cmcp: эта база - копия базы " + b.folder + ", подключаюсь к брокеру со своим ключом" +
+                                    (e.IsEmpty() ? CString("") : " (" + e + ")"), mmExclamation);
+    }
 }
 
 // ---------------------------------------------------------------- AI window (chat.cpp)

@@ -257,7 +257,11 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_B_ENABLED, b.enabled ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextA(m_hwnd, IDC_B_URL, b.url);
         SetDlgItemTextA(m_hwnd, IDC_B_NAME, b.name);
-        SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);
+        {
+            McpBrokerSettings e = b;
+            McpBrokerEffective(e);  // a copy of the base shows its own code
+            SetDlgItemTextA(m_hwnd, IDC_B_CODE, e.code);
+        }
         m_filling = f;
     }
     void ReadBroker(McpBrokerSettings& b) {
@@ -385,7 +389,9 @@ class CMcpOptPage : public IPropertyPage {
             }
             char cur[64];
             GetDlgItemTextA(m_hwnd, IDC_B_CODE, cur, sizeof(cur));
-            if(b.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, b.code);  // appears after the first connection
+            McpBrokerSettings e = b;
+            McpBrokerEffective(e);
+            if(e.code != cur) SetDlgItemTextA(m_hwnd, IDC_B_CODE, e.code);  // appears after the first connection
         }
         // a short word next to the dot; the full text is the tooltip of the word and of the dot
         CString word = !m_lastErr.IsEmpty() ? "Ошибка" : McpServerRunning() ? "Работает" : "Остановлен";
