@@ -197,7 +197,7 @@ class CMcpOptPage : public IPropertyPage {
         m_dirty = FALSE;
         // only what the server is built from needs a restart; flags and the log path apply on the fly
         BOOL need = s.port != old.port || s.addr != old.addr || s.token != old.token || s.allowCode != old.allowCode ||
-                    McpLanguage(s) != McpLanguage(old);
+                    McpLanguage(s) != McpLanguage(old) || McpProduct(s) != McpProduct(old);
         if(McpServerRunning() && need) {  // apply new port/token at once
             CString err;
             McpTrace("Страница: Apply перезапускает сервер (порт %d)", s.port);
@@ -248,6 +248,7 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_BANNER, s.banner ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_CONFIRMEXIT, s.confirmExit ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextA(m_hwnd, IDC_LOGFILE, s.logFile);
+        SetDlgItemTextA(m_hwnd, IDC_PRODUCT, McpProduct(s));
         SetDlgItemTextA(m_hwnd, IDC_INIPATH, "Файл настроек: " + McpSettingsPath());
         SetDlgItemTextA(m_hwnd, IDC_VERSION, "Сервер MCP для ИИ-агентов (1cmcp " MCP_VERSION ")");
         m_filling = FALSE;
@@ -307,6 +308,14 @@ class CMcpOptPage : public IPropertyPage {
         s.badge = IsDlgButtonChecked(m_hwnd, IDC_BADGE) == BST_CHECKED;
         s.banner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
         s.confirmExit = IsDlgButtonChecked(m_hwnd, IDC_CONFIRMEXIT) == BST_CHECKED;
+        {
+            char pb[128];
+            GetDlgItemTextA(m_hwnd, IDC_PRODUCT, pb, sizeof(pb));
+            CString pr = pb;
+            pr.TrimLeft();
+            pr.TrimRight();
+            s.product = pr == McpDefaultProduct() ? CString() : pr;  // the default is not written: it follows the configuration
+        }
         GetDlgItemTextA(m_hwnd, IDC_LOGFILE, buf, sizeof(buf));
         s.logFile = buf;
         s.logFile.TrimLeft();
@@ -568,6 +577,8 @@ class CMcpOptPage : public IPropertyPage {
         AddTip(tip, IDC_LOGBROWSE, "Выбрать файл журнала вызовов.");
 #ifdef IDC_B_NEWKEY
         AddTip(tip, IDC_B_NEWKEY, "-");  // the text depends on the state, see UpdateStatus
+        AddTip(tip, IDC_PRODUCT, "Как пользователи называют программу. ИИ-агент называет её так и никогда не упоминает "
+                                 "платформу. По умолчанию - синоним конфигурации без номера версии.");
         AddTip(tip, IDC_B_NAME, "ID базы на брокере: часть адреса /mcp/<имя> и имени 1c-<имя> у ИИ-агента. Латиница, "
                                 "цифры, - и _; пробел заменится на -. Администратор брокера может его изменить при подтверждении.");
         AddTip(tip, IDC_B_ENABLED, "База сама подключается к брокеру по этому адресу (входящие порты не нужны).");
@@ -594,6 +605,7 @@ class CMcpOptPage : public IPropertyPage {
                     Preview(id, IsDlgButtonChecked(m_hwnd, id) == BST_CHECKED);
                 }
                 break;
+            case IDC_PRODUCT:
             case IDC_LOGFILE:
             case IDC_B_NAME:
                 if(code == EN_CHANGE) SetDirty();

@@ -20,6 +20,7 @@
 #define IDC_BADGE 3118
 #define IDC_BANNER 3119
 #define IDC_CONFIRMEXIT 3120
+#define IDC_PRODUCT 3122
 // "MCP-broker" page
 #define IDD_BROKER_PAGE 3200
 #define IDC_B_ENABLED 3201

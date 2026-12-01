@@ -1017,6 +1017,10 @@ void McpLoadSettings(McpSettings& s) {
     s.badge = GetPrivateProfileIntA("Server", "Badge", 1, p) != 0;
     s.banner = GetPrivateProfileIntA("Server", "Banner", 1, p) != 0;
     s.confirmExit = GetPrivateProfileIntA("Server", "ConfirmExit", 1, p) != 0;
+    GetPrivateProfileStringA("Server", "Product", "", buf, sizeof(buf), p);
+    s.product = buf;
+    s.product.TrimLeft();
+    s.product.TrimRight();
     g_mcpHighlight = s.highlight != 0;  // what is in the file is what is shown
     g_mcpBadge = s.badge != 0;
     g_mcpBanner = s.banner != 0;
@@ -1041,11 +1045,40 @@ BOOL McpSaveSettings(const McpSettings& s) {
            (g_mcpBadge = s.badge != 0, g_mcpBanner = s.banner != 0, g_mcpConfirmExit = s.confirmExit != 0, 1) &&
            WritePrivateProfileStringA("Server", "Badge", s.badge ? "1" : "0", p) &&
            WritePrivateProfileStringA("Server", "Banner", s.banner ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Server", "Product", s.product.IsEmpty() ? NULL : (LPCSTR)s.product, p) &&
            WritePrivateProfileStringA("Server", "ConfirmExit", s.confirmExit ? "1" : "0", p) &&
            (McpApplyActionWindow(s.actionWindow), 1);
 }
 
 // ru / en / bg: from the settings, else from the Windows UI language (Russian, Bulgarian, else English)
+CString McpDefaultProduct() {
+    CString n = EvalString("Метаданные.Синоним");
+    n.TrimLeft();
+    n.TrimRight();
+    // drop a trailing version: "v4.0", "4.1", "ver. 2"
+    for(;;) {
+        int sp = n.ReverseFind(' ');
+        CString last = sp >= 0 ? n.Mid(sp + 1) : n;
+        CString t = last;
+        t.TrimLeft("vV.");
+        if(sp < 0 || t.IsEmpty() || t.SpanIncluding("0123456789.,") != t) {
+            if(sp >= 0 && (last.CompareNoCase("ver.") == 0 || last.CompareNoCase("ver") == 0 || last.CompareNoCase("version") == 0)) {
+                n = n.Left(sp);
+                n.TrimRight();
+                continue;
+            }
+            break;
+        }
+        n = n.Left(sp);
+        n.TrimRight();
+    }
+    return n;
+}
+
+CString McpProduct(const McpSettings& s) {
+    return s.product.IsEmpty() ? McpDefaultProduct() : s.product;
+}
+
 CString McpLanguage(const McpSettings& s) {
     CString l = s.language;
     l.MakeLower();
@@ -1136,6 +1169,7 @@ BOOL McpServerStart(const McpSettings& s, CString& err) {
     cfg.bindAddr = s.addr.IsEmpty() ? "127.0.0.1" : (LPCSTR)s.addr;
     cfg.allowCode = s.allowCode != 0;
     cfg.language = (LPCSTR)McpLanguage(s);
+    cfg.productName = Cp1251ToUtf8((LPCSTR)McpProduct(s));
 
     CWnd* mainWnd = AfxGetMainWnd();
     cfg.mainWnd = mainWnd ? mainWnd->m_hWnd : NULL;

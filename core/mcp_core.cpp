@@ -661,10 +661,14 @@ JVal McpServer::Dispatch(const JVal& msg, const McpReqCtx& ctx, std::string* new
         result.set("capabilities", caps);
         JVal info = JVal::object();
         info.set("name", JVal::string("1cmcp"));
-        info.set("title", JVal::string("1С:Предприятие 7.7"));
+        info.set("title", JVal::string(m_cfg.productName.empty() ? std::string("1С:Предприятие 7.7") : m_cfg.productName));
         info.set("version", JVal::string(MCP_VERSION));
         result.set("serverInfo", info);
         std::string instr = kInstructions;
+        if(!m_cfg.productName.empty())  // the users must not see the platform name: they know the program as productName
+            instr = "IMPORTANT: the users call this program \"" + m_cfg.productName + "\". In everything the user reads "
+                    "(answers, notes on screen) never name the platform: no \"1С\", \"1C\", \"1С:Предприятие\", \"1Cv7\"; say \"" +
+                    m_cfg.productName + "\", \"the base\", \"the program\". " + instr;
         if(!m_cfg.baseInfo.empty()) instr += " Infobase: " + m_cfg.baseInfo;
         instr += " Language of on-screen notes (say, caption): " +
                  (m_cfg.language.empty() ? std::string("ru") : m_cfg.language) +

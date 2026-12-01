@@ -275,8 +275,8 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SetState("Запрос отправлен, агент слушает - сейчас возьмёт.");
             else {
                 SetState("Запрос ждёт агента.");
-                Append("", "Сейчас ни один ИИ-агент не слушает запросы этой базы. Запрос подождёт до часа. Попросите в "
-                           "Claude: «слушай запросы из 1С» (инструмент wait_request сервера 1c).");
+                Append("", "Сейчас ни один ИИ-агент не слушает запросы этой базы. Запрос подождёт до часа. Попросите "
+                           "ИИ-агента: «слушай запросы из окна AI».");
             }
         }
         delete s;
@@ -369,7 +369,7 @@ static void Create() {
     SendMessage(g_send, WM_SETFONT, (WPARAM)g_font, 0);
     g_inputProc = (WNDPROC)SetWindowLong(g_input, GWL_WNDPROC, (LONG)InputProc);
     Append("", "Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
-               "ИИ-агент, который слушает запросы (в Claude: «слушай запросы из 1С»).");
+               "ИИ-агент, который слушает запросы этой базы.");
     Layout();
 }
 

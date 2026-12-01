@@ -16,7 +16,10 @@ struct McpSettings {
     BOOL badge;        // the badge at the toolbar row: agent connected / busy
     BOOL banner;       // the banner under the toolbars with the agent's current action
     BOOL confirmExit;  // before the agent closes 1C: 5 s countdown with Cancel
+    CString product;   // how the users call the program (the agent never names the platform); empty = McpDefaultProduct()
 };
+CString McpDefaultProduct();                // the configuration synonym without the version: "AccuCore System v4.0" -> "AccuCore System"
+CString McpProduct(const McpSettings& s);   // the effective one
 CString McpLanguage(const McpSettings& s);  // the effective one
 CString McpLogPath(const McpSettings& s);   // the effective call log file (relative = to the infobase folder)
 CString McpDefaultLogPath();

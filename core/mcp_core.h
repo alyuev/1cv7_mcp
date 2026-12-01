@@ -48,6 +48,7 @@ struct McpConfig {
     std::string userName;   // 1C user the session runs under (for the call log)
     std::string computer;   // computer name
     unsigned long pid;      // process id of this 1cv7.exe (the 1C session)
+    std::string productName;  // how the users call the program (UTF-8): the agent says it, never the platform name
     McpConfig() : bindAddr("127.0.0.1"), port(8777), portFallback(0), mainWnd(NULL), allowCode(true), pid(0) {}
 };
 
