@@ -539,6 +539,11 @@ class CMcpOptPage : public IPropertyPage {
         memset(&ti, 0, sizeof(ti));
         ti.cbSize = sizeof(ti);
         ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        {   // an edit field: the tip must not take the mouse from it, or it hides and shows again in a loop
+            char cls[16] = "";
+            GetClassNameA(c, cls, sizeof(cls));
+            if(!lstrcmpiA(cls, "Edit")) ti.uFlags |= TTF_TRANSPARENT;
+        }
         ti.hwnd = m_hwnd;
         ti.uId = (UINT)c;
         ti.lpszText = (LPSTR)text;
@@ -577,6 +582,8 @@ class CMcpOptPage : public IPropertyPage {
         AddTip(tip, IDC_LOGBROWSE, "Выбрать файл журнала вызовов.");
 #ifdef IDC_B_NEWKEY
         AddTip(tip, IDC_B_NEWKEY, "-");  // the text depends on the state, see UpdateStatus
+        AddTip(tip, IDC_TOKEN, "Пароль этого MCP-сервера: ИИ-агент передаёт его в заголовке Authorization. «Новый токен» - сменить "
+                               "(старые настройки агентов перестанут работать).");
         AddTip(tip, IDC_PRODUCT, "Как пользователи называют программу. ИИ-агент называет её так и никогда не упоминает "
                                  "платформу. По умолчанию - синоним конфигурации без номера версии.");
         AddTip(tip, IDC_B_NAME, "ID базы на брокере: часть адреса /mcp/<имя> и имени 1c-<имя> у ИИ-агента. Латиница, "
