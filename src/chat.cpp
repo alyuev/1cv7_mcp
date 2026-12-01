@@ -211,6 +211,30 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         mm->ptMinTrackSize.y = 220;
         return 0;
     }
+    case WM_CONTEXTMENU:
+        if((HWND)wp == g_hist) {  // 1C takes Ctrl+C for its own windows: copying from the history by the menu
+            HMENU m = CreatePopupMenu();
+            CHARRANGE cr;
+            SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);
+            AppendMenuA(m, MF_STRING | (cr.cpMax > cr.cpMin ? 0 : MF_GRAYED), 1, McpTr("Копировать", "Copy", "Копирай"));
+            AppendMenuA(m, MF_STRING, 2, McpTr("Копировать всё", "Copy all", "Копирай всичко"));
+            AppendMenuA(m, MF_STRING, 3, McpTr("Выделить всё", "Select all", "Маркирай всичко"));
+            POINT pt = {(short)LOWORD(lp), (short)HIWORD(lp)};
+            if(lp == (LPARAM)-1) GetCursorPos(&pt);
+            int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
+            DestroyMenu(m);
+            if(c == 1) SendMessage(g_hist, WM_COPY, 0, 0);
+            if(c == 2 || c == 3) {
+                CHARRANGE all = {0, -1};
+                SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&all);
+                if(c == 2) {
+                    SendMessage(g_hist, WM_COPY, 0, 0);
+                    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+                }
+            }
+            return 0;
+        }
+        break;
     case WM_NOTIFY: {
         ENLINK* el = (ENLINK*)lp;
         if(el->nmhdr.hwndFrom == g_hist && el->nmhdr.code == EN_LINK) {
