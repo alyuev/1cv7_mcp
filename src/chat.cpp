@@ -37,6 +37,14 @@ static HFONT g_font = NULL;
 static WNDPROC g_inputProc = NULL;
 static bool g_waiting = false;  // a request is out, no "done" yet
 
+#ifndef EM_SETTEXTEX  // RichEdit 3.0, not in the VC6 headers
+#define EM_SETTEXTEX (WM_USER + 97)
+typedef struct _settextex {
+    DWORD flags;
+    UINT codepage;
+} SETTEXTEX;
+#endif
+
 struct ChatLink {
     LONG from, to;
     CString id;
@@ -61,14 +69,22 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     LONG a = HistEnd();
     CHARRANGE cr = {a, a};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
-    CHARFORMAT2A cf;
+    // style: 0 text, 1 who (bold violet), 2 link, 3 bold, 4 `code` (a grey plate, Consolas)
+    CHARFORMAT2W cf;
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE;
+    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
     cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
-    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : RGB(20, 20, 20);
-    SendMessage(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
-    SendMessage(g_hist, EM_REPLACESEL, FALSE, (LPARAM)(LPCSTR)s);
+    if(style != 4) cf.dwEffects |= CFE_AUTOBACKCOLOR;
+    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
+    cf.crBackColor = RGB(236, 236, 240);
+    cf.yHeight = style == 4 ? 180 : 195;
+    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : L"Tahoma");
+    SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    SETTEXTEX st;
+    st.flags = 2 | 4;  // ST_SELECTION | ST_KEEPUNDO
+    st.codepage = 1251;
+    SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)s);
     if(style == 2) {
         ChatLink l;
         l.from = a;
@@ -120,16 +136,23 @@ static void PutText(const CString& text) {
     PutPlain(t.Mid(pos));
 }
 
-#ifndef EM_SETTEXTEX  // RichEdit 3.0, not in the VC6 headers
-#define EM_SETTEXTEX (WM_USER + 97)
-typedef struct _settextex {
-    DWORD flags;
-    UINT codepage;
-} SETTEXTEX;
-#endif
-
 // plain text with **bold** pieces
-static void PutPlain(const CString& s) {
+static void PutBold(const CString& s);
+
+static void PutPlain(const CString& s) {  // `code` -> a plate
+    int pos = 0;
+    while(pos < s.GetLength()) {
+        int a = s.Find('`', pos);
+        int b = a >= 0 ? s.Find('`', a + 1) : -1;
+        if(a < 0 || b < 0 || b == a + 1 || s.Mid(a + 1, b - a - 1).Find('\n') >= 0) break;
+        PutBold(s.Mid(pos, a - pos));
+        Put(" " + s.Mid(a + 1, b - a - 1) + " ", 4);
+        pos = b + 1;
+    }
+    PutBold(s.Mid(pos));
+}
+
+static void PutBold(const CString& s) {
     int pos = 0;
     while(pos < s.GetLength()) {
         int a = s.Find("**", pos);
@@ -171,6 +194,7 @@ static void MdCells(const CString& ln, std::vector<CString>& out) {
         c.TrimLeft();
         c.TrimRight();
         c.Replace("**", "");
+        c.Replace("`", "");
         // a link [label](id) in a cell: the label only
         int lb = c.Find('['), rb = lb >= 0 ? c.Find("](", lb) : -1, cl = rb >= 0 ? c.Find(')', rb) : -1;
         if(lb >= 0 && rb > lb && cl > rb) c = c.Left(lb) + c.Mid(lb + 1, rb - lb - 1) + c.Mid(cl + 1);
@@ -229,7 +253,7 @@ static void PutTable(const std::vector<CString>& lines) {
             x += 140 + (w[k] > 50 ? 50 : w[k]) * 105;
             CString cx;
             cx.Format("\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10%s\\cellx%d",
-                      i == 0 ? "\\clcbpat2" : "", x);
+                      i == 0 ? "\\clshdng10000\\clcfpat2\\clcbpat2" : "", x);
             rtf += cx;
         }
         for(k = 0; k < nc; k++) {
@@ -249,9 +273,9 @@ static void PutTable(const std::vector<CString>& lines) {
     CHARRANGE cr = {a, a};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
     SETTEXTEX st;
-    st.flags = 2;  // ST_SELECTION
-    st.codepage = CP_ACP;
-    if(!SendMessage(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)rtf)) {
+    st.flags = 2 | 4;  // ST_SELECTION | ST_KEEPUNDO
+    st.codepage = 1251;
+    if(!SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)rtf)) {
         // an old RichEdit: the table as text
         for(i = 0; i < lines.size(); i++) Put(lines[i] + "\r\n", 0);
     }
@@ -325,6 +349,8 @@ static void Layout() {
     MoveWindow(g_state, m, h - inH - st - 2 * m, w - 2 * m, st, TRUE);
     MoveWindow(g_input, m, h - inH - m, w - bw - 3 * m, inH, TRUE);
     MoveWindow(g_send, w - bw - m, h - inH - m, bw, inH, TRUE);
+    // the gaps between the controls keep old pixels (the status line, frames) after a resize: repaint everything
+    RedrawWindow(g_win, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
 struct AskJob {
@@ -556,8 +582,9 @@ static void Create() {
                             WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN, 0, 0, 440, 360,
                             MainFrame(), NULL, g_hInstDll, NULL);
     if(!g_win) return;
-    static HMODULE re = LoadLibraryA("riched20.dll");  // RichEdit 2.0: links in the history
-    g_hist = CreateWindowExA(WS_EX_CLIENTEDGE, re ? "RichEdit20A" : "EDIT", "",
+    static HMODULE re41 = LoadLibraryA("msftedit.dll");  // RichEdit 4.1+: tables with shading and alignment
+    static HMODULE re = re41 ? re41 : LoadLibraryA("riched20.dll");  // else RichEdit 2.0/3.0: links in the history
+    g_hist = CreateWindowExA(WS_EX_CLIENTEDGE, re41 ? "RICHEDIT50W" : re ? "RichEdit20A" : "EDIT", "",
                              WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10,
                              10, g_win, (HMENU)ID_HIST, g_hInstDll, NULL);
     if(re) {
