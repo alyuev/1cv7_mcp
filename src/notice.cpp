@@ -1,8 +1,9 @@
 // notice.cpp - the user sees that the agent works (see notice.h). Three owned popup windows of one class:
 // the badge (toolbar row, top right of the main window), the banner (under the toolbars, centred) and the exit
 // card (middle of the main window, topmost). Drawn with GDI in WM_PAINT, the banner fades out with layered alpha.
-// Source encoding: ASCII.
+// Source encoding: cp1251.
 #include "StdAfx.h"
+#include <math.h>
 #include "notice.h"
 #include "mcp_page.h"
 #include "forms.h"
@@ -120,12 +121,29 @@ static void PaintBadge(HDC dc, const RECT& rc) {
     SelectObject(dc, of);
 }
 
+const char* McpTr(const char* ru, const char* en, const char* bg);
+
+static std::wstring Wide1251(const char* s) {
+    int n = MultiByteToWideChar(1251, 0, s, -1, NULL, 0);
+    std::wstring w(n > 0 ? n - 1 : 0, L' ');
+    if(n > 1) MultiByteToWideChar(1251, 0, s, -1, &w[0], n);
+    return w;
+}
+
 static void PaintBanner(HDC dc, const RECT& rc) {
     RoundBox(dc, rc, RGB(38, 38, 40), RGB(0, 0, 0), 0, 14);
-    // dot: orange while the action runs, green when it has ended
+    // dot: orange while a tool runs; while the agent works on a request of the AI window - a softly pulsing green;
+    // green when it has ended
     int cy = (rc.bottom - rc.top) / 2;
     RECT d = {12, cy - 5, 22, cy + 5};
-    RoundBox(dc, d, g_busy ? RGB(255, 140, 30) : RGB(90, 200, 100), RGB(0, 0, 0), 0, 10);
+    COLORREF dot = RGB(90, 200, 100);
+    if(g_busy)
+        dot = RGB(255, 140, 30);
+    else if(McpChatBusy()) {
+        double k = (sin(GetTickCount() / 1600.0 * 6.2832) + 1) / 2;  // 0..1, period 1.6 s
+        dot = RGB((int)(40 + 80 * k), (int)(90 + 150 * k), (int)(50 + 80 * k));
+    }
+    RoundBox(dc, d, dot, RGB(0, 0, 0), 0, 10);
     HGDIOBJ of = SelectObject(dc, g_font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
@@ -305,10 +323,15 @@ static void Tick(bool repaint) {
         chatWas = chatNow;
     } else
         Hide(g_badge);
-    bool bannerOn = area && g_mcpBanner && !g_bannerText.empty() && (g_busy || g_bannerAlpha > 0);
+    bool chatBusy = McpChatBusy();  // the agent works on a request of the AI window: the banner stays, the dot pulses
+    if(chatBusy && g_mcpBanner && area && g_bannerText.empty()) {
+        g_bannerText = Wide1251(McpTr("Агент работает над запросом", "The agent is working on the request", "Агентът работи по заявката"));
+        g_bannerAlpha = 235;
+    }
+    bool bannerOn = area && g_mcpBanner && !g_bannerText.empty() && (g_busy || chatBusy || g_bannerAlpha > 0);
     if(bannerOn) {
         int a = 235;
-        if(!g_busy && now > g_bannerUntil) a = g_bannerAlpha - 25;  // fade out
+        if(!g_busy && !chatBusy && now > g_bannerUntil) a = g_bannerAlpha - 25;  // fade out
         if(a <= 0) {
             g_bannerAlpha = 0;
             g_bannerText.erase();
@@ -317,11 +340,11 @@ static void Tick(bool repaint) {
             g_bannerAlpha = a;
             LayoutBanner(wr);
             if(g_banner && Layered()) Layered()(g_banner, 0, (BYTE)a, LWA_ALPHA);
-            if(repaint && g_banner) RedrawWindow(g_banner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+            if((repaint || chatBusy) && g_banner) RedrawWindow(g_banner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
         }
     } else
         Hide(g_banner);
-    bool need = badgeOn || (g_banner && IsWindowVisible(g_banner));
+    bool need = badgeOn || chatBusy || (g_banner && IsWindowVisible(g_banner));
     if(need && !g_timer) g_timer = SetTimer(NULL, 0, 100, NoticeTimer);
     if(!need && g_timer) {
         KillTimer(NULL, g_timer);

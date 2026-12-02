@@ -243,7 +243,8 @@ std::string McpBroker::OwnerFolder() {
     return r;
 }
 
-bool McpBroker::Ask(const std::string& text, const std::string& user, std::string& resp, std::string& err) {
+bool McpBroker::Ask(const std::string& text, const std::string& user, std::string& resp, std::string& err,
+                    const std::string& stopId) {
     if(!m_thread) {
         err = "not running";
         return false;
@@ -251,6 +252,7 @@ bool McpBroker::Ask(const std::string& text, const std::string& user, std::strin
     JVal r = JVal::object();
     r.set("text", JVal::string(text));
     r.set("user", JVal::string(user));
+    if(!stopId.empty()) r.set("stop", JVal::string(stopId));
     int st = Http("POST", "/agent/ask", r.dump(), resp, err, 20000);
     if(st != 200 && st) {
         char b[32];

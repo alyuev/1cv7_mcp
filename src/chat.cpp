@@ -27,7 +27,8 @@ CString McpBrokerBaseTitle();
 CString McpUserName1C();
 bool McpLinkToId(const CString& target, CString& id);
 bool McpOpenObjectId(const CString& id);
-bool McpBrokerAskBlocking(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err);
+bool McpBrokerAskBlocking(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err,
+                          const std::string& stopId = std::string());
 
 enum { WM_CHAT_IN = WM_APP + 71, WM_CHAT_ASKED = WM_APP + 72 };
 enum { ID_HIST = 101, ID_INPUT = 102, ID_SEND = 103, ID_STATE = 104 };
@@ -83,7 +84,7 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     SETTEXTEX st;
     st.flags = 2 | 4;  // ST_SELECTION | ST_KEEPUNDO
-    st.codepage = 1251;
+    st.codepage = CP_UTF8;  // the history keeps UTF-8: emoji
     SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)s);
     if(style == 2) {
         ChatLink l;
@@ -124,7 +125,7 @@ static void PutText(const CString& text) {
         }
         if(lb < 0 || rb < 0 || cl < 0) break;
         CString label = t.Mid(lb + 1, rb - lb - 1), target = t.Mid(rb + 2, cl - rb - 2), id;
-        if(label.Find('[') >= 0 || !McpLinkToId(target, id)) {  // not a link: keep the text as is
+        if(label.Find('[') >= 0 || !McpLinkToId(CString(Utf8ToCp1251((LPCSTR)target).c_str()), id)) {  // not a link: keep the text as is
             PutPlain(t.Mid(pos, rb + 2 - pos));
             pos = rb + 2;
             continue;
@@ -214,20 +215,31 @@ static bool MdIsNum(const CString& c) {
     return digits > 0;
 }
 
+// UTF-8 text -> RTF (\uN? for everything outside ASCII, surrogate pairs for emoji)
 static CString RtfEsc(const CString& s) {
     CString r;
-    for(int i = 0; i < s.GetLength(); i++) {
-        unsigned char ch = (unsigned char)s[i];
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, s.GetLength(), NULL, 0);
+    std::vector<WCHAR> w(n + 1);
+    if(n) MultiByteToWideChar(CP_UTF8, 0, s, s.GetLength(), &w[0], n);
+    for(int i = 0; i < n; i++) {
+        WCHAR ch = w[i];
         if(ch == '\\' || ch == '{' || ch == '}') {
             r += '\\';
             r += (char)ch;
         } else if(ch >= 128) {
             CString h;
-            h.Format("\\'%02x", ch);
+            h.Format("\\u%d?", (int)(short)ch);
             r += h;
         } else if(ch >= 32) r += (char)ch;
     }
     return r;
+}
+
+static int U8Len(const CString& s) {  // characters of a UTF-8 string
+    int n = 0;
+    for(int i = 0; i < s.GetLength(); i++)
+        if(((unsigned char)s[i] & 0xC0) != 0x80) n++;
+    return n;
 }
 
 static void PutTable(const std::vector<CString>& lines) {
@@ -244,7 +256,7 @@ static void PutTable(const std::vector<CString>& lines) {
     std::vector<int> w(nc, 3);
     for(i = 0; i < rows.size(); i++)
         for(k = 0; k < rows[i].size(); k++)
-            if(rows[i][k].GetLength() > w[k]) w[k] = rows[i][k].GetLength();
+            if(U8Len(rows[i][k]) > w[k]) w[k] = U8Len(rows[i][k]);
     CString rtf = "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}\\fs18 ";
     for(i = 0; i < rows.size(); i++) {
         rtf += "\\trowd\\trgaph70\\trleft0";
@@ -274,7 +286,7 @@ static void PutTable(const std::vector<CString>& lines) {
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
     SETTEXTEX st;
     st.flags = 2 | 4;  // ST_SELECTION | ST_KEEPUNDO
-    st.codepage = 1251;
+    st.codepage = CP_UTF8;
     if(!SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)rtf)) {
         // an old RichEdit: the table as text
         for(i = 0; i < lines.size(); i++) Put(lines[i] + "\r\n", 0);
@@ -313,7 +325,7 @@ static void PutRich(const CString& text) {
             lt.TrimLeft();
             ln = "**" + lt + "**";
         } else if(lt.GetLength() > 2 && (lt[0] == '-' || lt[0] == '*') && lt[1] == ' ')
-            ln = ln.Left(ln.GetLength() - lt.GetLength()) + "\x95 " + lt.Mid(2);  // list item
+            ln = ln.Left(ln.GetLength() - lt.GetLength()) + "\xE2\x80\xA2 " + lt.Mid(2);  // list item (UTF-8 bullet)
         buf += ln;
         if(i + 1 < lines.size()) buf += "\r\n";
         i++;
@@ -321,7 +333,7 @@ static void PutRich(const CString& text) {
     if(!buf.IsEmpty()) PutText(buf);
 }
 
-static void Append(const CString& who, const CString& text) {
+static void AppendU(const CString& who, const CString& text) {
     if(!g_hist) return;
     CString t = text;
     t.Replace("\r\n", "\n");
@@ -330,14 +342,55 @@ static void Append(const CString& who, const CString& text) {
         SetWindowTextA(g_hist, "");
         g_links.clear();
     }
-    if(HistEnd() > 0) Put(who.IsEmpty() ? "\r\n" : "\r\n\r\n", 0);
+    if(HistEnd() > 0) Put("\r\n\r\n", 0);  // every message is a separate paragraph
     if(!who.IsEmpty()) Put(who + ": ", 1);
     PutRich(t);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
+static void Append(const CString& who, const CString& text) {  // texts of the window itself (cp1251)
+    AppendU(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), CString(Cp1251ToUtf8((LPCSTR)text).c_str()));
+}
+
+static CString g_stateText;
+static DWORD g_workSince = 0;
+static UINT g_animTimer = 0;
+static CString g_askId;  // the request in work (for Stop)
+
+static void ShowState() {
+    if(!g_state) return;
+    CString s = g_stateText;
+    if(g_waiting && g_workSince) {  // "The agent is working... 1:05" with running dots
+        DWORD sec = (GetTickCount() - g_workSince) / 1000;
+        static const char* dots[] = {"   ", ".  ", ".. ", "..."};
+        s.TrimRight(".");
+        CString t;
+        t.Format("%s%s  %d:%02d", (LPCSTR)s, dots[(GetTickCount() / 400) % 4], sec / 60, sec % 60);
+        s = t;
+    }
+    SetWindowTextA(g_state, s);
+}
+
+static VOID CALLBACK AnimTimer(HWND, UINT, UINT, DWORD) {
+    ShowState();
+}
+
 static void SetState(const CString& s) {
-    if(g_state) SetWindowTextA(g_state, s);
+    g_stateText = s;
+    ShowState();
+}
+
+static void SetWaiting(bool on) {
+    g_waiting = on;
+    if(on && !g_workSince) g_workSince = GetTickCount();
+    if(!on) g_workSince = 0;
+    if(on && !g_animTimer) g_animTimer = SetTimer(NULL, 0, 400, AnimTimer);
+    if(!on && g_animTimer) {
+        KillTimer(NULL, g_animTimer);
+        g_animTimer = 0;
+    }
+    if(g_send) SetWindowTextA(g_send, on ? McpTr("Стоп", "Stop", "Стоп") : McpTr("Отправить", "Send", "Изпрати"));
+    if(!on) g_askId.Empty();
 }
 
 static void Layout() {
@@ -367,6 +420,26 @@ static unsigned __stdcall AskThread(void* p) {
     return 0;
 }
 
+static unsigned __stdcall StopThread(void* p) {
+    std::string* id = (std::string*)p;
+    std::string resp, err;
+    McpBrokerAskBlocking(std::string(), std::string(), resp, err, *id);
+    delete id;
+    return 0;
+}
+
+static void Stop() {
+    if(!g_waiting) return;
+    if(!g_askId.IsEmpty()) {
+        unsigned tid;
+        HANDLE h = (HANDLE)_beginthreadex(NULL, 0, StopThread, new std::string((LPCSTR)g_askId), 0, &tid);
+        if(h) CloseHandle(h);
+    }
+    SetWaiting(false);
+    Append("", McpTr("Остановлено пользователем.", "Stopped by the user.", "Спряно от потребителя."));
+    SetState(McpTr("Остановлено.", "Stopped.", "Спряно."));
+}
+
 static void Send() {
     char buf[4100];
     GetWindowTextA(g_input, buf, sizeof(buf));
@@ -381,7 +454,7 @@ static void Send() {
     Append(McpTr("Вы", "You", "Вие"), t);
     SetWindowTextA(g_input, "");
     SetState(McpTr("Отправляю...", "Sending...", "Изпращам..."));
-    g_waiting = true;
+    SetWaiting(true);
     AskJob* j = new AskJob;
     j->text = Cp1251ToUtf8((LPCSTR)t);
     j->user = Cp1251ToUtf8((LPCSTR)McpUserName1C());
@@ -460,6 +533,10 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_COMMAND:
+        if(LOWORD(wp) == ID_SEND && g_waiting) {  // the button is Stop while the agent works
+            Stop();
+            return 0;
+        }
         if(LOWORD(wp) == ID_SEND) {
             Send();
             SetFocus(g_input);
@@ -492,15 +569,16 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         std::string* s = (std::string*)lp;
         if(!s->empty() && (*s)[0] == '!') {
             Append("", CString(McpTr("Не удалось отправить запрос: ", "Could not send the request: ", "Заявката не беше изпратена: ")) + Utf8ToCp1251(s->substr(1)).c_str());
+            SetWaiting(false);
             SetState("");
-            g_waiting = false;
         } else {
             JVal v;
             std::string e;
             JVal::parse(*s, v, e);
+            g_askId = v.get("id").asStr().c_str();
             const JVal& l = v.get("listeners");
             if(v.get("nobody").asBool(false))
-                SetState("");  // the broker answered in the window itself: the base is not held by anybody
+                SetWaiting(false), SetState("");  // the broker answered in the window itself: the base is not held by anybody
             else if(l.isArr() && l.size() > 0)
                 SetState(McpTr("Запрос отправлен, агент слушает - сейчас возьмёт.", "Request sent, an agent is listening - it will take it now.", "Заявката е изпратена, агентът слуша - ще я поеме веднага."));
             else {
@@ -522,14 +600,15 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         std::string e;
         if(JVal::parse(*s, v, e)) {
             std::string kind = v.get("kind").asStr();
+            CString textU = v.get("text").asStr().c_str();
             CString text = Utf8ToCp1251(v.get("text").asStr()).c_str();
             McpChatShow();
             if(kind == "taken")
                 SetState(text + "...");
             else {
-                Append("AI", text);
+                AppendU("AI", textU);
                 if(kind == "done") {
-                    g_waiting = false;
+                    SetWaiting(false);
                     SetState(McpTr("Готово.", "Done.", "Готово."));
                     FlashWindow(g_win, TRUE);
                 } else

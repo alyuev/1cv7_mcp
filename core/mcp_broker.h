@@ -57,7 +57,8 @@ class McpBroker {
     std::string LastError();                       // network/HTTP error of the last failed request (English)
 
     // AI window: send a request typed by the 1C user (any thread, blocks up to 20 s). resp = broker JSON answer.
-    bool Ask(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err);
+    bool Ask(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err,
+             const std::string& stopId = std::string());  // stopId: stop that request of the AI window
     static void SetChatHandler(McpBrokerChatFn fn) { s_chat = fn; }
 
     // folder the key belongs to, as the broker said at the registration (UTF-8; "" = not known yet);

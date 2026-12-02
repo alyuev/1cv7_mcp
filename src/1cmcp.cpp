@@ -1557,13 +1557,14 @@ CString McpUserName1C() {
     return u;
 }
 
-bool McpBrokerAskBlocking(const std::string& text, const std::string& user, std::string& resp, std::string& err) {
+bool McpBrokerAskBlocking(const std::string& text, const std::string& user, std::string& resp, std::string& err,
+                          const std::string& stopId) {
     McpBroker* b = g_broker;
     if(!b) {
         err = "broker is off";
         return false;
     }
-    return b->Ask(text, user, resp, err);
+    return b->Ask(text, user, resp, err, stopId);
 }
 
 // Runs once in the 1C main thread right after the DLL is loaded (posted from DllMain):
