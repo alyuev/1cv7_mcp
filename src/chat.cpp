@@ -428,6 +428,44 @@ static unsigned __stdcall StopThread(void* p) {
     return 0;
 }
 
+static unsigned __stdcall RateThread(void* p) {
+    std::string* id = (std::string*)p;
+    std::string resp, err;
+    McpBrokerAskBlocking(std::string(), Cp1251ToUtf8((LPCSTR)McpUserName1C()), resp, err, *id);
+    delete id;
+    return 0;
+}
+
+static void PutRating(const CString& askId) {  // thumbs up / down under the answer (UTF-8 emoji)
+    if(askId.IsEmpty() || !g_hist) return;
+    Put("\r", 0);  // a new paragraph (RichEdit: \r)
+    Put(CString(Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str()), 0);
+    Put(" \xF0\x9F\x91\x8D ", 2, "#rate:up:" + askId);
+    Put("   ", 0);
+    Put(" \xF0\x9F\x91\x8E ", 2, "#rate:down:" + askId);
+    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
+}
+
+static bool OnRateLink(const CString& id) {  // true: it was a rating link
+    if(id.Left(6) != "#rate:") return false;
+    CString rest = id.Mid(6);  // up:<ask> / down:<ask>
+    int c = rest.Find(':');
+    CString ask = c > 0 ? rest.Mid(c + 1) : CString();
+    for(size_t i = 0; i < g_links.size();)  // one rating per answer: both links of it stop working
+        if(g_links[i].id.Find(":" + ask) > 0 && g_links[i].id.Left(6) == "#rate:")
+            g_links.erase(g_links.begin() + i);
+        else
+            i++;
+    unsigned tid;
+    HANDLE h = (HANDLE)_beginthreadex(NULL, 0, RateThread, new std::string("rate:" + std::string((LPCSTR)rest)), 0, &tid);
+    if(h) CloseHandle(h);
+    Append("", rest.Left(3) == "up:" ? McpTr("Спасибо! Агент запомнит, что так - правильно.", "Thanks! The agent will remember this way.",
+                                             "Благодаря! Агентът ще запомни, че така е правилно.")
+                                     : McpTr("Спасибо, учтём: этот ответ отмечен как неудачный.", "Thanks, noted: the answer is marked as wrong.",
+                                             "Благодаря, отбелязано: отговорът е маркиран като неуспешен."));
+    return true;
+}
+
 static void Stop() {
     if(!g_waiting) return;
     if(!g_askId.IsEmpty()) {
@@ -523,9 +561,11 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if(el->msg == WM_LBUTTONUP) {
                 for(size_t i = 0; i < g_links.size(); i++)
                     if(el->chrg.cpMin >= g_links[i].from && el->chrg.cpMin < g_links[i].to) {
+                        CString lid = g_links[i].id;
+                        if(OnRateLink(lid)) break;
                         HWND mf = MainFrame();
                         if(mf) SetForegroundWindow(mf);
-                        if(!McpOpenObjectId(g_links[i].id)) MessageBeep(MB_ICONEXCLAMATION);
+                        if(!McpOpenObjectId(lid)) MessageBeep(MB_ICONEXCLAMATION);
                         break;
                     }
             }
@@ -608,6 +648,7 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else {
                 AppendU("AI", textU);
                 if(kind == "done") {
+                    PutRating(v.get("id").asStr().c_str());
                     SetWaiting(false);
                     SetState(McpTr("Готово.", "Done.", "Готово."));
                     FlashWindow(g_win, TRUE);
