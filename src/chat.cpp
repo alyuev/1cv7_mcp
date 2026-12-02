@@ -396,7 +396,7 @@ static void AppendU(const CString& who, const CString& text) {
         SetWindowTextA(g_hist, "");
         g_links.clear();
     }
-    if(HistEnd() > 0) Put("\r\n\r\n", 0);  // every message is a separate paragraph
+    if(GetWindowTextLength(g_hist) > 0) Put("\r\n\r\n", 0);  // every message is a separate paragraph
     if(!who.IsEmpty()) Put(who + ": ", 1);
     PutRich(t);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
