@@ -35,7 +35,7 @@ enum { ID_HIST = 101, ID_INPUT = 102, ID_SEND = 103, ID_STATE = 104 };
 
 static HWND g_rcv = NULL, g_win = NULL, g_hist = NULL, g_input = NULL, g_send = NULL, g_state = NULL;
 static HFONT g_font = NULL;
-static WNDPROC g_inputProc = NULL;
+static WNDPROC g_inputProc = NULL, g_histProc = NULL;
 static bool g_waiting = false;  // a request is out, no "done" yet
 
 #ifndef EM_SETTEXTEX  // RichEdit 3.0, not in the VC6 headers
@@ -82,17 +82,18 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
-    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : style == 5 ? CFE_LINK : (style == 1 || style == 3) ? CFE_BOLD : 0;
+    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
     if(style != 4) cf.dwEffects |= CFE_AUTOBACKCOLOR;
     cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
     cf.crBackColor = RGB(236, 236, 240);
-    cf.yHeight = style == 4 ? 180 : style == 5 ? 240 : 195;
-    if(style == 5) cf.crTextColor = RGB(200, 140, 0);
-    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : style == 5 ? L"Segoe UI Emoji" : L"Tahoma");
+    cf.yHeight = style == 4 ? 180 : (style == 5 || style == 6) ? 260 : 195;
+    if(style == 5) cf.crTextColor = RGB(46, 150, 80);
+    if(style == 6) cf.crTextColor = RGB(205, 70, 60);
+    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : (style == 5 || style == 6) ? L"Segoe UI Symbol" : L"Tahoma");
     SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     CHARRANGE end = {b, b};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&end);
-    if(style == 2 || style == 5) {
+    if(style == 2 || style == 5 || style == 6) {
         ChatLink l;
         l.from = a;
         l.to = b;
@@ -447,12 +448,8 @@ static void PutRating(const CString& askId) {  // thumbs up / down under the ans
     Put("\r", 0);  // a new paragraph (RichEdit: \r)
     Put(CString(Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str()), 0);
     Put("\xF0\x9F\x91\x8D", 5, "#rate:up:" + askId);
-    Put(" ", 0);
-    Put(CString(Cp1251ToUtf8(McpTr("Да", "Yes", "Да")).c_str()), 2, "#rate:up:" + askId);
-    Put("     ", 0);
-    Put("\xF0\x9F\x91\x8E", 5, "#rate:down:" + askId);
-    Put(" ", 0);
-    Put(CString(Cp1251ToUtf8(McpTr("Нет", "No", "Не")).c_str()), 2, "#rate:down:" + askId);
+    Put("    ", 0);
+    Put("\xF0\x9F\x91\x8E", 6, "#rate:down:" + askId);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
@@ -474,6 +471,37 @@ static bool OnRateLink(const CString& id) {  // true: it was a rating link
                                      : McpTr("Спасибо, учтём: этот ответ отмечен как неудачный.", "Thanks, noted: the answer is marked as wrong.",
                                              "Благодаря, отбелязано: отговорът е маркиран като неуспешен."));
     return true;
+}
+
+// a rating thumb under the mouse (plain text ranges with "#rate:" ids): its index in g_links or -1
+static int RateAt(LPARAM lp) {
+    POINTL pt = {(short)LOWORD(lp), (short)HIWORD(lp)};
+    LONG ch = (LONG)SendMessage(g_hist, EM_CHARFROMPOS, 0, (LPARAM)&pt);
+    for(size_t i = 0; i < g_links.size(); i++)
+        if(g_links[i].id.Left(6) == "#rate:" && ch >= g_links[i].from && ch < g_links[i].to) return (int)i;
+    return -1;
+}
+
+static LRESULT CALLBACK HistProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
+        POINT p;
+        GetCursorPos(&p);
+        ScreenToClient(h, &p);
+        if(RateAt(MAKELPARAM(p.x, p.y)) >= 0) {
+            SetCursor(LoadCursor(NULL, IDC_HAND));
+            return TRUE;
+        }
+    }
+    if(msg == WM_LBUTTONUP) {
+        int i = RateAt(lp);
+        if(i >= 0) {
+            CString id = g_links[i].id;
+            LRESULT r = CallWindowProc(g_histProc, h, msg, wp, lp);
+            OnRateLink(id);
+            return r;
+        }
+    }
+    return CallWindowProc(g_histProc, h, msg, wp, lp);
 }
 
 static void Stop() {
@@ -733,6 +761,7 @@ static void Create() {
     SendMessage(g_input, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_send, WM_SETFONT, (WPARAM)g_font, 0);
     g_inputProc = (WNDPROC)SetWindowLong(g_input, GWL_WNDPROC, (LONG)InputProc);
+    g_histProc = (WNDPROC)SetWindowLong(g_hist, GWL_WNDPROC, (LONG)HistProc);
     Append("", McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
                      "ИИ-агент, который слушает запросы этой базы.",
                      "Write what to do in this base and press Enter (Shift+Enter - new line). An AI agent that listens to this "
