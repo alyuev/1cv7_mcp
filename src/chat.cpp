@@ -458,10 +458,22 @@ static bool OnRateLink(const CString& id) {  // true: it was a rating link
     CString rest = id.Mid(6);  // up:<ask> / down:<ask>
     int c = rest.Find(':');
     CString ask = c > 0 ? rest.Mid(c + 1) : CString();
-    for(size_t i = 0; i < g_links.size();)  // one rating per answer: both links of it stop working
-        if(g_links[i].id.Find(":" + ask) > 0 && g_links[i].id.Left(6) == "#rate:")
+    for(size_t i = 0; i < g_links.size();)  // one rating per answer: both stop working, the other one turns grey
+        if(g_links[i].id.Find(":" + ask) > 0 && g_links[i].id.Left(6) == "#rate:") {
+            if(g_links[i].id != id) {
+                CHARRANGE keep, cr = {g_links[i].from, g_links[i].to};
+                SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&keep);
+                SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+                CHARFORMAT2W cf;
+                memset(&cf, 0, sizeof(cf));
+                cf.cbSize = sizeof(cf);
+                cf.dwMask = CFM_COLOR;
+                cf.crTextColor = RGB(200, 200, 200);
+                SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+                SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&keep);
+            }
             g_links.erase(g_links.begin() + i);
-        else
+        } else
             i++;
     unsigned tid;
     HANDLE h = (HANDLE)_beginthreadex(NULL, 0, RateThread, new std::string("rate:" + std::string((LPCSTR)rest)), 0, &tid);
