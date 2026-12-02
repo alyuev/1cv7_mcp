@@ -57,11 +57,14 @@ static HWND MainFrame() {
     return w ? w->m_hWnd : NULL;
 }
 
-static LONG HistEnd() {
-    GETTEXTLENGTHEX gl;
-    gl.flags = GTL_NUMCHARS;
-    gl.codepage = CP_ACP;
-    return (LONG)SendMessage(g_hist, EM_GETTEXTLENGTHEX, (WPARAM)&gl, 0);
+static LONG HistEnd() {  // the end of the text in selection positions (exact also after tables and emoji)
+    CHARRANGE keep, all = {0, -1};
+    SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&keep);
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&all);
+    CHARRANGE r;
+    SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&r);
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&keep);
+    return r.cpMax;
 }
 
 // add a piece at the end: plain, bold (who) or a link
@@ -70,11 +73,14 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     LONG a = HistEnd();
     CHARRANGE cr = {a, a};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);  // where the caret really is (the end after a table is clamped)
+    a = cr.cpMin;
     SETTEXTEX st;
     st.flags = 2 | 4;  // ST_SELECTION | ST_KEEPUNDO
     st.codepage = CP_UTF8;  // the history keeps UTF-8: emoji
     SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)s);
-    LONG b = HistEnd();
+    SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);  // the caret stays right after the inserted text
+    LONG b = cr.cpMax;
     CHARRANGE fr = {a, b};  // then the format of exactly the inserted piece
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&fr);
     // style: 0 text, 1 who (bold violet), 2 link, 3 bold, 4 `code` (a grey plate, Consolas), 5 emoji link (Segoe UI Emoji)
@@ -188,13 +194,14 @@ static bool MdIsSep(const CString& ln) {
     return ln.Find('-') >= 0;
 }
 
-static void MdCells(const CString& ln, std::vector<CString>& out) {
+static void MdCells(const CString& ln, std::vector<CString>& out, std::vector<CString>* ids = NULL) {
     CString t = ln;
     t.TrimLeft();
     t.TrimRight();
     if(t.GetLength() && t[0] == '|') t = t.Mid(1);
     if(t.GetLength() && t[t.GetLength() - 1] == '|') t = t.Left(t.GetLength() - 1);
     out.clear();
+    if(ids) ids->clear();
     int pos = 0;
     for(;;) {
         int p = t.Find('|', pos);
@@ -204,9 +211,15 @@ static void MdCells(const CString& ln, std::vector<CString>& out) {
         c.Replace("**", "");
         c.Replace("`", "");
         // a link [label](id) in a cell: the label only
-        int lb = c.Find('['), rb = lb >= 0 ? c.Find("](", lb) : -1, cl = rb >= 0 ? c.Find(')', rb) : -1;
-        if(lb >= 0 && rb > lb && cl > rb) c = c.Left(lb) + c.Mid(lb + 1, rb - lb - 1) + c.Mid(cl + 1);
+        int lb = c.Find('['), rb = lb >= 0 ? c.Find("](", lb) : -1, cl = rb >= 0 ? c.ReverseFind(')') : -1;
+        CString lid;
+        if(lb >= 0 && rb > lb && cl > rb) {
+            CString target = c.Mid(rb + 2, cl - rb - 2);
+            if(!McpLinkToId(CString(Utf8ToCp1251((LPCSTR)target).c_str()), lid)) lid.Empty();
+            c = c.Left(lb) + c.Mid(lb + 1, rb - lb - 1) + c.Mid(cl + 1);
+        }
         out.push_back(c);
+        if(ids) ids->push_back(lid);
         if(p < 0) break;
         pos = p + 1;
     }
@@ -250,12 +263,13 @@ static int U8Len(const CString& s) {  // characters of a UTF-8 string
 }
 
 static void PutTable(const std::vector<CString>& lines) {
-    std::vector<std::vector<CString> > rows;
+    std::vector<std::vector<CString> > rows, rowIds;
     size_t nc = 0, i, k;
     for(i = 0; i < lines.size(); i++) {
         if(i == 1) continue;  // |---|
-        std::vector<CString> c;
-        MdCells(lines[i], c);
+        std::vector<CString> c, cid;
+        MdCells(lines[i], c, &cid);
+        rowIds.push_back(cid);
         if(c.size() > nc) nc = c.size();
         rows.push_back(c);
     }
@@ -297,7 +311,40 @@ static void PutTable(const std::vector<CString>& lines) {
     if(!SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)rtf)) {
         // an old RichEdit: the table as text
         for(i = 0; i < lines.size(); i++) Put(lines[i] + "\r\n", 0);
+        return;
     }
+    // links of the cells: found in the inserted table in order and made links
+    LONG from = a, end = HistEnd();
+    for(i = 0; i < rows.size(); i++)
+        for(k = 0; k < rows[i].size() && k < rowIds[i].size(); k++) {
+            if(rowIds[i][k].IsEmpty() || rows[i][k].IsEmpty()) continue;
+            int n = MultiByteToWideChar(CP_UTF8, 0, rows[i][k], -1, NULL, 0);
+            std::vector<WCHAR> w(n + 1);
+            MultiByteToWideChar(CP_UTF8, 0, rows[i][k], -1, &w[0], n);
+            FINDTEXTEXW ft;
+            ft.chrg.cpMin = from;
+            ft.chrg.cpMax = end;
+            ft.lpstrText = &w[0];
+            LONG at = (LONG)SendMessageW(g_hist, EM_FINDTEXTEXW, FR_DOWN, (LPARAM)&ft);
+            if(at < 0) continue;
+            CHARRANGE lr = {ft.chrgText.cpMin, ft.chrgText.cpMax};
+            SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&lr);
+            CHARFORMAT2W cf;
+            memset(&cf, 0, sizeof(cf));
+            cf.cbSize = sizeof(cf);
+            cf.dwMask = CFM_LINK | CFM_UNDERLINE | CFM_COLOR;
+            cf.dwEffects = CFE_LINK | CFE_UNDERLINE;
+            cf.crTextColor = RGB(0, 90, 200);
+            SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+            ChatLink l;
+            l.from = lr.cpMin;
+            l.to = lr.cpMax;
+            l.id = rowIds[i][k];
+            g_links.push_back(l);
+            from = lr.cpMax;
+        }
+    CHARRANGE e = {end, end};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&e);
 }
 
 // a reply: text pieces (links, **bold**) and markdown tables
@@ -445,8 +492,7 @@ static unsigned __stdcall RateThread(void* p) {
 
 static void PutRating(const CString& askId) {  // thumbs up / down under the answer (UTF-8 emoji)
     if(askId.IsEmpty() || !g_hist) return;
-    Put("\r", 0);  // a new paragraph (RichEdit: \r)
-    Put(CString(Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str()), 0);
+    Put(CString("\r\n") + Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str(), 0);
     Put("\xF0\x9F\x91\x8D", 5, "#rate:up:" + askId);
     Put("    ", 0);
     Put("\xF0\x9F\x91\x8E", 6, "#rate:down:" + askId);
