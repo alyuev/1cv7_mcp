@@ -493,9 +493,15 @@ static unsigned __stdcall RateThread(void* p) {
 static void PutRating(const CString& askId) {  // thumbs up / down under the answer (UTF-8 emoji)
     if(askId.IsEmpty() || !g_hist) return;
     Put(CString("\r\n") + Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str(), 0);
-    Put("\xF0\x9F\x91\x8D", 5, "#rate:up:" + askId);
+    // the thumbs (U+1F44D/1F44E) are in Segoe UI Symbol since Windows 8; older Windows (7, Server 2008 R2) shows
+    // squares - there a check mark and a cross of the same font
+    OSVERSIONINFO ov;
+    ov.dwOSVersionInfoSize = sizeof(ov);
+    GetVersionEx(&ov);
+    bool thumbs = ov.dwMajorVersion > 6 || (ov.dwMajorVersion == 6 && ov.dwMinorVersion >= 2);
+    Put(thumbs ? "\xF0\x9F\x91\x8D" : "\xE2\x9C\x94", 5, "#rate:up:" + askId);
     Put("    ", 0);
-    Put("\xF0\x9F\x91\x8E", 6, "#rate:down:" + askId);
+    Put(thumbs ? "\xF0\x9F\x91\x8E" : "\xE2\x9C\x98", 6, "#rate:down:" + askId);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
