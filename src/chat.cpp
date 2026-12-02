@@ -70,26 +70,32 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     LONG a = HistEnd();
     CHARRANGE cr = {a, a};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
-    // style: 0 text, 1 who (bold violet), 2 link, 3 bold, 4 `code` (a grey plate, Consolas)
-    CHARFORMAT2W cf;
-    memset(&cf, 0, sizeof(cf));
-    cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
-    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
-    if(style != 4) cf.dwEffects |= CFE_AUTOBACKCOLOR;
-    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
-    cf.crBackColor = RGB(236, 236, 240);
-    cf.yHeight = style == 4 ? 180 : 195;
-    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : L"Tahoma");
-    SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     SETTEXTEX st;
     st.flags = 2 | 4;  // ST_SELECTION | ST_KEEPUNDO
     st.codepage = CP_UTF8;  // the history keeps UTF-8: emoji
     SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)s);
-    if(style == 2) {
+    LONG b = HistEnd();
+    CHARRANGE fr = {a, b};  // then the format of exactly the inserted piece
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&fr);
+    // style: 0 text, 1 who (bold violet), 2 link, 3 bold, 4 `code` (a grey plate, Consolas), 5 emoji link (Segoe UI Emoji)
+    CHARFORMAT2W cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
+    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : style == 5 ? CFE_LINK : (style == 1 || style == 3) ? CFE_BOLD : 0;
+    if(style != 4) cf.dwEffects |= CFE_AUTOBACKCOLOR;
+    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
+    cf.crBackColor = RGB(236, 236, 240);
+    cf.yHeight = style == 4 ? 180 : style == 5 ? 240 : 195;
+    if(style == 5) cf.crTextColor = RGB(200, 140, 0);
+    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : style == 5 ? L"Segoe UI Emoji" : L"Tahoma");
+    SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    CHARRANGE end = {b, b};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&end);
+    if(style == 2 || style == 5) {
         ChatLink l;
         l.from = a;
-        l.to = HistEnd();
+        l.to = b;
         l.id = id;
         g_links.push_back(l);
     }
@@ -440,9 +446,13 @@ static void PutRating(const CString& askId) {  // thumbs up / down under the ans
     if(askId.IsEmpty() || !g_hist) return;
     Put("\r", 0);  // a new paragraph (RichEdit: \r)
     Put(CString(Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str()), 0);
-    Put(" \xF0\x9F\x91\x8D ", 2, "#rate:up:" + askId);
-    Put("   ", 0);
-    Put(" \xF0\x9F\x91\x8E ", 2, "#rate:down:" + askId);
+    Put("\xF0\x9F\x91\x8D", 5, "#rate:up:" + askId);
+    Put(" ", 0);
+    Put(CString(Cp1251ToUtf8(McpTr("Да", "Yes", "Да")).c_str()), 2, "#rate:up:" + askId);
+    Put("     ", 0);
+    Put("\xF0\x9F\x91\x8E", 5, "#rate:down:" + askId);
+    Put(" ", 0);
+    Put(CString(Cp1251ToUtf8(McpTr("Нет", "No", "Не")).c_str()), 2, "#rate:down:" + askId);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
