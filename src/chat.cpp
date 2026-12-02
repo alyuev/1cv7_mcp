@@ -65,7 +65,7 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     memset(&cf, 0, sizeof(cf));
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE;
-    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : style == 1 ? CFE_BOLD : 0;
+    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
     cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : RGB(20, 20, 20);
     SendMessage(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     SendMessage(g_hist, EM_REPLACESEL, FALSE, (LPARAM)(LPCSTR)s);
@@ -77,6 +77,8 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
         g_links.push_back(l);
     }
 }
+
+static void PutPlain(const CString& s);
 
 // text with links [presentation](ID) - ID is O/<kind>/<code>, B/<kind>/<code> or the internal string {"B",...}
 static void PutText(const CString& text) {
@@ -107,15 +109,192 @@ static void PutText(const CString& text) {
         if(lb < 0 || rb < 0 || cl < 0) break;
         CString label = t.Mid(lb + 1, rb - lb - 1), target = t.Mid(rb + 2, cl - rb - 2), id;
         if(label.Find('[') >= 0 || !McpLinkToId(target, id)) {  // not a link: keep the text as is
-            Put(t.Mid(pos, rb + 2 - pos), 0);
+            PutPlain(t.Mid(pos, rb + 2 - pos));
             pos = rb + 2;
             continue;
         }
-        Put(t.Mid(pos, lb - pos), 0);
+        PutPlain(t.Mid(pos, lb - pos));
         Put(label, 2, id);
         pos = cl + 1;
     }
-    Put(t.Mid(pos), 0);
+    PutPlain(t.Mid(pos));
+}
+
+#ifndef EM_SETTEXTEX  // RichEdit 3.0, not in the VC6 headers
+#define EM_SETTEXTEX (WM_USER + 97)
+typedef struct _settextex {
+    DWORD flags;
+    UINT codepage;
+} SETTEXTEX;
+#endif
+
+// plain text with **bold** pieces
+static void PutPlain(const CString& s) {
+    int pos = 0;
+    while(pos < s.GetLength()) {
+        int a = s.Find("**", pos);
+        int b = a >= 0 ? s.Find("**", a + 2) : -1;
+        if(a < 0 || b < 0 || b == a + 2 || s.Mid(a + 2, b - a - 2).Find('\n') >= 0) break;
+        Put(s.Mid(pos, a - pos), 0);
+        Put(s.Mid(a + 2, b - a - 2), 3);
+        pos = b + 2;
+    }
+    Put(s.Mid(pos), 0);
+}
+
+// ---- markdown tables: | a | b | + |---|---| + rows -> a real table of the RichEdit (RTF)
+static bool MdIsRow(const CString& ln) {
+    CString t = ln;
+    t.TrimLeft();
+    t.TrimRight();
+    return t.GetLength() >= 2 && t[0] == '|';
+}
+
+static bool MdIsSep(const CString& ln) {
+    if(!MdIsRow(ln)) return false;
+    for(int i = 0; i < ln.GetLength(); i++)
+        if(strchr("|-: \t", ln[i]) == NULL) return false;
+    return ln.Find('-') >= 0;
+}
+
+static void MdCells(const CString& ln, std::vector<CString>& out) {
+    CString t = ln;
+    t.TrimLeft();
+    t.TrimRight();
+    if(t.GetLength() && t[0] == '|') t = t.Mid(1);
+    if(t.GetLength() && t[t.GetLength() - 1] == '|') t = t.Left(t.GetLength() - 1);
+    out.clear();
+    int pos = 0;
+    for(;;) {
+        int p = t.Find('|', pos);
+        CString c = p < 0 ? t.Mid(pos) : t.Mid(pos, p - pos);
+        c.TrimLeft();
+        c.TrimRight();
+        c.Replace("**", "");
+        // a link [label](id) in a cell: the label only
+        int lb = c.Find('['), rb = lb >= 0 ? c.Find("](", lb) : -1, cl = rb >= 0 ? c.Find(')', rb) : -1;
+        if(lb >= 0 && rb > lb && cl > rb) c = c.Left(lb) + c.Mid(lb + 1, rb - lb - 1) + c.Mid(cl + 1);
+        out.push_back(c);
+        if(p < 0) break;
+        pos = p + 1;
+    }
+}
+
+static bool MdIsNum(const CString& c) {
+    int digits = 0;
+    for(int i = 0; i < c.GetLength(); i++) {
+        unsigned char ch = (unsigned char)c[i];
+        if(ch >= '0' && ch <= '9') digits++;
+        else if(!strchr(" .,-+%\xA0", ch)) return false;
+    }
+    return digits > 0;
+}
+
+static CString RtfEsc(const CString& s) {
+    CString r;
+    for(int i = 0; i < s.GetLength(); i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if(ch == '\\' || ch == '{' || ch == '}') {
+            r += '\\';
+            r += (char)ch;
+        } else if(ch >= 128) {
+            CString h;
+            h.Format("\\'%02x", ch);
+            r += h;
+        } else if(ch >= 32) r += (char)ch;
+    }
+    return r;
+}
+
+static void PutTable(const std::vector<CString>& lines) {
+    std::vector<std::vector<CString> > rows;
+    size_t nc = 0, i, k;
+    for(i = 0; i < lines.size(); i++) {
+        if(i == 1) continue;  // |---|
+        std::vector<CString> c;
+        MdCells(lines[i], c);
+        if(c.size() > nc) nc = c.size();
+        rows.push_back(c);
+    }
+    if(!nc) return;
+    std::vector<int> w(nc, 3);
+    for(i = 0; i < rows.size(); i++)
+        for(k = 0; k < rows[i].size(); k++)
+            if(rows[i][k].GetLength() > w[k]) w[k] = rows[i][k].GetLength();
+    CString rtf = "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}\\fs18 ";
+    for(i = 0; i < rows.size(); i++) {
+        rtf += "\\trowd\\trgaph70\\trleft0";
+        int x = 0;
+        for(k = 0; k < nc; k++) {
+            x += 140 + (w[k] > 50 ? 50 : w[k]) * 105;
+            CString cx;
+            cx.Format("\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10%s\\cellx%d",
+                      i == 0 ? "\\clcbpat2" : "", x);
+            rtf += cx;
+        }
+        for(k = 0; k < nc; k++) {
+            CString c = k < rows[i].size() ? rows[i][k] : CString();
+            rtf += "\\pard\\intbl";
+            rtf += i == 0 ? "\\b " : (MdIsNum(c) ? "\\qr " : " ");
+            rtf += RtfEsc(c);
+            rtf += i == 0 ? "\\b0\\cell" : "\\cell";
+        }
+        rtf += "\\row";
+    }
+    rtf += "\\pard}";
+    // colour 2 of the header: a colour table
+    rtf.Replace("{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}",
+                "{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}{\\colortbl;\\red20\\green20\\blue20;\\red232\\green232\\blue240;}");
+    LONG a = HistEnd();
+    CHARRANGE cr = {a, a};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SETTEXTEX st;
+    st.flags = 2;  // ST_SELECTION
+    st.codepage = CP_ACP;
+    if(!SendMessage(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)rtf)) {
+        // an old RichEdit: the table as text
+        for(i = 0; i < lines.size(); i++) Put(lines[i] + "\r\n", 0);
+    }
+}
+
+// a reply: text pieces (links, **bold**) and markdown tables
+static void PutRich(const CString& text) {
+    std::vector<CString> lines;
+    int pos = 0;
+    for(;;) {
+        int p = text.Find("\r\n", pos);
+        lines.push_back(p < 0 ? text.Mid(pos) : text.Mid(pos, p - pos));
+        if(p < 0) break;
+        pos = p + 2;
+    }
+    CString buf;
+    size_t i = 0;
+    while(i < lines.size()) {
+        if(i + 1 < lines.size() && MdIsRow(lines[i]) && MdIsSep(lines[i + 1])) {
+            if(!buf.IsEmpty()) PutText(buf);
+            buf.Empty();
+            std::vector<CString> tb;
+            tb.push_back(lines[i]);
+            tb.push_back(lines[i + 1]);
+            i += 2;
+            while(i < lines.size() && MdIsRow(lines[i])) tb.push_back(lines[i++]);
+            PutTable(tb);
+            continue;
+        }
+        CString ln = lines[i];
+        CString lt = ln;
+        lt.TrimLeft();
+        if(lt.GetLength() > 1 && lt[0] == '#') {  // # heading -> bold line
+            lt.TrimLeft("#");
+            lt.TrimLeft();
+            ln = "**" + lt + "**";
+        } else if(lt.GetLength() > 2 && (lt[0] == '-' || lt[0] == '*') && lt[1] == ' ')
+            ln = ln.Left(ln.GetLength() - lt.GetLength()) + "\x95 " + lt.Mid(2);  // list item
+        buf += ln;
+        if(i + 1 < lines.size()) buf += "\r\n";
+        i++;
+    }
+    if(!buf.IsEmpty()) PutText(buf);
 }
 
 static void Append(const CString& who, const CString& text) {
@@ -129,7 +308,7 @@ static void Append(const CString& who, const CString& text) {
     }
     if(HistEnd() > 0) Put(who.IsEmpty() ? "\r\n" : "\r\n\r\n", 0);
     if(!who.IsEmpty()) Put(who + ": ", 1);
-    PutText(t);
+    PutRich(t);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
