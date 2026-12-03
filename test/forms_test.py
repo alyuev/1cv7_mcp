@@ -1,7 +1,7 @@
 # forms_test.py - forms / form_controls / press_button / system_command / run_code with form
 # against the test base (1CTestBase\run_mcp.ps1 -NoClient -Keep: Автотест.ert is open there).
 # Usage: python test/forms_test.py
-import json, sys, time, urllib.request
+import json, os, sys, time, urllib.request
 
 URL = "http://127.0.0.1:18777/mcp"
 TOKEN = "test-token-0123456789"
@@ -94,7 +94,7 @@ r, err = call("call_form_procedure", form="Автотест", name="удвоит
 check(not err and r.get("result", {}).get("value") == "10" and r.get("exported") is True,
       "call_form_procedure: exported function with a number argument", r)
 r, err = call("call_form_procedure", form="Автотест", name="ВЛог", args=["вызов не экспортной процедуры"])
-log_text = open(r"D:\Разработка\1С\VK\1CAPI\1CTestBase\test_log.txt", encoding="cp1251").read()
+log_text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "1CTestBase", "test_log.txt"), encoding="cp1251").read()
 check(not err and r.get("exported") is False and "вызов не экспортной процедуры" in log_text,
       "call_form_procedure: procedure without Экспорт is called too", r)
 r, err = call("call_form_procedure", form="Автотест", name="НетТакой")

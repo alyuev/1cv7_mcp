@@ -19,7 +19,7 @@ struct McpSettings {
     BOOL confirmExit;  // before the agent closes 1C: 5 s countdown with Cancel
     CString product;   // how the users call the program (the agent never names the platform); empty = McpDefaultProduct()
 };
-CString McpDefaultProduct();                // the configuration synonym without the version: "AccuCore System v4.0" -> "AccuCore System"
+CString McpDefaultProduct();                // the configuration synonym without the version: "Trade v4.5" -> "Trade"
 CString McpProduct(const McpSettings& s);   // the effective one
 CString McpLanguage(const McpSettings& s);  // the effective one
 // language of the component's own windows (options tab, AI window, notes): the saved setting, else Windows
