@@ -22,6 +22,11 @@ struct McpForm {
 
 // JSON array with every open form
 JVal McpFormsJson();
+// open table document windows (moxel, CSheetDoc), active first
+#include <vector>
+void McpSheetForms(std::vector<McpForm>& out);
+// save the table of such a window to a .mxl file (the window keeps its own file and "modified" mark)
+bool McpSaveSheet(const McpForm& f, const CString& path);
 // "form" argument: number from forms, hwnd "0x...", or part of the title / type / file name
 // (case-insensitive); empty = active form. err is UTF-8.
 bool McpFindForm(const JVal& args, McpForm& f, std::string& err);

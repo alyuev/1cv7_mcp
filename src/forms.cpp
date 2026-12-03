@@ -1307,3 +1307,26 @@ bool McpCallFormProc(const McpForm& f, const std::string& name, const JVal& args
     }
     return true;
 }
+
+
+void McpSheetForms(std::vector<McpForm>& out) {
+    std::vector<McpForm> v;
+    EnumForms(v);
+    for(size_t i = 0; i < v.size(); i++)
+        if(IsClass(v[i].doc, "CSheetDoc")) out.push_back(v[i]);
+}
+
+bool McpSaveSheet(const McpForm& f, const CString& path) {
+    if(!IsClass(f.doc, "CSheetDoc")) return false;
+    BOOL mod = f.doc->IsModified();
+    BOOL ok = FALSE;
+    TRY {
+        ok = f.doc->OnSaveDocument(path);
+    }
+    CATCH_ALL(e) {
+        ok = FALSE;
+    }
+    END_CATCH_ALL
+    f.doc->SetModifiedFlag(mod);
+    return ok && GetFileAttributesA(path) != ((DWORD)-1);
+}

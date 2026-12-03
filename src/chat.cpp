@@ -8,6 +8,8 @@
 #include "textconv.h"
 #include "json.h"
 #include "mcp_broker.h"
+#include "forms.h"
+#include "resource.h"
 #include <process.h>
 #include <richedit.h>
 #include <vector>
@@ -27,6 +29,7 @@ CString McpBrokerBaseTitle();
 CString McpUserName1C();
 bool McpLinkToId(const CString& target, CString& id);
 bool McpOpenObjectId(const CString& id);
+bool McpOpenTableFile(const CString& path, const CString& title);
 bool McpBrokerAskBlocking(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err,
                           const std::string& stopId = std::string());
 
@@ -69,6 +72,44 @@ static LONG HistEnd() {  // the end of the text in selection positions (exact al
 }
 
 // add a piece at the end: plain, bold (who) or a link
+static void FormatRange(LONG a, LONG b, int style, const CString& id) {
+    CHARRANGE fr = {a, b};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&fr);
+    // style: 0 text, 1 who (bold violet), 2 link, 3 bold, 4 `code` (a grey plate, Consolas), 5 emoji link (Segoe UI Emoji)
+    CHARFORMAT2W cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
+    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
+    if(style == 8) cf.dwEffects |= CFE_BOLD;
+    if(style != 4 && style != 7 && style != 8) cf.dwEffects |= CFE_AUTOBACKCOLOR;  // 7/8: the user's question on a blue plate
+    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
+    cf.crBackColor = style >= 7 ? RGB(219, 234, 254) : RGB(236, 236, 240);
+    if(style == 8) cf.crTextColor = RGB(30, 80, 170);
+    if(style == 12) {  // a choice offered by the agent
+        cf.crTextColor = RGB(20, 90, 50);
+    }
+    cf.yHeight = style == 13 ? 80 : style == 4 ? 180 : (style == 5 || style == 6 || style == 10 || style == 11) ? 260 : style == 9 ? 180 : 195;
+    if(style == 5) cf.crTextColor = RGB(46, 150, 80);
+    if(style == 6) cf.crTextColor = RGB(205, 70, 60);
+    if(style == 10) cf.crTextColor = RGB(70, 90, 140);
+    if(style == 9) {
+        cf.crTextColor = RGB(70, 90, 140);
+        cf.dwEffects |= CFE_UNDERLINE;
+    }
+    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : (style == 5 || style == 6 || style == 10) ? L"Segoe UI Symbol" : L"Tahoma");
+    SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    CHARRANGE end = {b, b};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&end);
+    if(style == 2 || style == 5 || style == 6 || style == 9 || style == 10 || style == 11 || style == 12) {
+        ChatLink l;
+        l.from = a;
+        l.to = b;
+        l.id = id;
+        g_links.push_back(l);
+    }
+}
+
 static void Put(const CString& s, int style, const CString& id = CString()) {
     if(s.IsEmpty()) return;
     LONG a = HistEnd();
@@ -82,33 +123,29 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)s);
     SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);  // the caret stays right after the inserted text
     LONG b = cr.cpMax;
-    CHARRANGE fr = {a, b};  // then the format of exactly the inserted piece
-    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&fr);
-    // style: 0 text, 1 who (bold violet), 2 link, 3 bold, 4 `code` (a grey plate, Consolas), 5 emoji link (Segoe UI Emoji)
-    CHARFORMAT2W cf;
-    memset(&cf, 0, sizeof(cf));
-    cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
-    cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
-    if(style == 8) cf.dwEffects |= CFE_BOLD;
-    if(style != 4 && style < 7) cf.dwEffects |= CFE_AUTOBACKCOLOR;  // 7/8: the user's question on a blue plate
-    cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
-    cf.crBackColor = style >= 7 ? RGB(219, 234, 254) : RGB(236, 236, 240);
-    if(style == 8) cf.crTextColor = RGB(30, 80, 170);
-    cf.yHeight = style == 4 ? 180 : (style == 5 || style == 6) ? 260 : 195;
-    if(style == 5) cf.crTextColor = RGB(46, 150, 80);
-    if(style == 6) cf.crTextColor = RGB(205, 70, 60);
-    lstrcpyW(cf.szFaceName, style == 4 ? L"Consolas" : (style == 5 || style == 6) ? L"Segoe UI Symbol" : L"Tahoma");
-    SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
-    CHARRANGE end = {b, b};
-    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&end);
-    if(style == 2 || style == 5 || style == 6) {
-        ChatLink l;
-        l.from = a;
-        l.to = b;
-        l.id = id;
-        g_links.push_back(l);
-    }
+    FormatRange(a, b, style, id);
+}
+
+struct AskBox;
+static void ShiftAskBoxes(LONG at, LONG n);
+
+static LONG PutAt(LONG a, const CString& s, int style, const CString& id = CString()) {
+    CHARRANGE cr = {a, a};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+    SETTEXTEX st;
+    st.flags = 2 | 4;
+    st.codepage = CP_UTF8;
+    SendMessageW(g_hist, EM_SETTEXTEX, (WPARAM)&st, (LPARAM)(LPCSTR)s);
+    SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);
+    LONG b = cr.cpMax, n = b - a;
+    for(size_t i = 0; i < g_links.size(); i++)
+        if(g_links[i].from >= a) {
+            g_links[i].from += n;
+            g_links[i].to += n;
+        }
+    ShiftAskBoxes(a, n);
+    FormatRange(a, b, style, id);
+    return b;
 }
 
 static void PutPlain(const CString& s);
@@ -498,7 +535,19 @@ static void DeleteOldDialogs() {
     if(h == INVALID_HANDLE_VALUE) return;
     do {
         ULONGLONG t = (ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
-        if(t < lim) DeleteFileA(d + fd.cFileName);
+        if(t < lim) {
+            DeleteFileA(d + fd.cFileName);
+            CString sub = d + CString(fd.cFileName).Left(lstrlenA(fd.cFileName) - 6) + "\\";
+            WIN32_FIND_DATAA af;
+            HANDLE ah = FindFirstFileA(sub + "*", &af);
+            if(ah != INVALID_HANDLE_VALUE) {
+                do
+                    if(!(af.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileA(sub + af.cFileName);
+                while(FindNextFileA(ah, &af));
+                FindClose(ah);
+            }
+            RemoveDirectoryA(sub);
+        }
     } while(FindNextFileA(h, &fd));
     FindClose(h);
 }
@@ -556,6 +605,9 @@ static void RefillDialogs() {
 
 static void AppendU(const CString& who, const CString& text);
 static void PutRating(const CString& askId);
+static void DisableChoices(const CString& askU);
+static void PutChoices(const CString& ctxU, const std::vector<CString>& ch);
+static void InsertAttachment(const CString& askId, const CString& titleU, const CString& file);
 
 static void ClearHistory() {
     SetWindowTextA(g_hist, "");
@@ -588,6 +640,7 @@ static void OpenDialog(const CString& path) {
     while((n = fread(buf, 1, sizeof(buf), f)) > 0) all.append(buf, n);
     fclose(f);
     size_t p = 0;
+    std::vector<CString> pend;  // choices of the next answer record
     while(p < all.size()) {
         size_t e = all.find('\n', p);
         if(e == std::string::npos) e = all.size();
@@ -596,9 +649,24 @@ static void OpenDialog(const CString& path) {
         if(JVal::parse(all.substr(p, e - p), v, err)) {
             std::string k = v.get("k").asStr();
             CString h = v.get("h").asStr().c_str(), t = v.get("t").asStr().c_str();
-            if(k == "ask") DrawAsk(h, t);
+            if(k == "ch") {
+                pend.clear();
+                CString rest = t;
+                while(!rest.IsEmpty()) {
+                    int nl = rest.Find('\n');
+                    CString one = nl < 0 ? rest : rest.Left(nl);
+                    if(!one.IsEmpty()) pend.push_back(one);
+                    rest = nl < 0 ? CString() : rest.Mid(nl + 1);
+                }
+            } else if(k == "ask") {
+                DisableChoices(t);
+                DrawAsk(h, t);
+            }
+            else if(k == "att") InsertAttachment(v.get("id").asStr().c_str(), h, CString(Utf8ToCp1251(v.get("t").asStr()).c_str()));
             else {
                 AppendU(h, t);
+                PutChoices(t, pend);
+                pend.clear();
                 if(k == "done") PutRating(v.get("id").asStr().c_str());
             }
         }
@@ -613,12 +681,20 @@ static void AppendAsk(const CString& text) {  // the user's question (cp1251): "
     CString who;
     who.Format(" %s, %02d:%02d ", McpTr("Вы", "You", "Вие"), st.wHour, st.wMinute);
     CString headU = Cp1251ToUtf8((LPCSTR)who).c_str(), textU = Cp1251ToUtf8((LPCSTR)text).c_str();
+    DisableChoices(textU);
     DrawAsk(headU, textU);
     g_askTick = GetTickCount();
     SaveRec("ask", headU, textU);
 }
 
 static void ClearAskBoxes() { g_askBoxes.clear(); }
+static void ShiftAskBoxes(LONG at, LONG n) {
+    for(size_t i = 0; i < g_askBoxes.size(); i++)
+        if(g_askBoxes[i].from >= at) {
+            g_askBoxes[i].from += n;
+            g_askBoxes[i].to += n;
+        }
+}
 
 static void Append(const CString& who, const CString& text) {  // texts of the window itself (cp1251)
     AppendU(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), CString(Cp1251ToUtf8((LPCSTR)text).c_str()));
@@ -710,18 +786,39 @@ static unsigned __stdcall RateThread(void* p) {
     return 0;
 }
 
+// emoji (thumbs, paperclip) are drawn by Segoe UI Symbol since Windows 8. The Windows version cannot be asked:
+// 1C may run in a compatibility mode that reports Windows 7 even to RtlGetVersion. The font Segoe UI Emoji exists
+// from Windows 8.1 on, so it tells whether the emoji are there.
+static int CALLBACK EmojiFontProc(const LOGFONTA*, const TEXTMETRICA*, DWORD, LPARAM lp) {
+    *(int*)lp = 1;
+    return 0;
+}
+static bool HasEmoji() {
+    static int has = -1;
+    if(has < 0) {
+        has = 0;
+        LOGFONTA lf;
+        memset(&lf, 0, sizeof(lf));
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyA(lf.lfFaceName, "Segoe UI Emoji");
+        HDC dc = GetDC(NULL);
+        EnumFontFamiliesExA(dc, &lf, (FONTENUMPROCA)EmojiFontProc, (LPARAM)&has, 0);
+        ReleaseDC(NULL, dc);
+    }
+    return has != 0;
+}
+
+#define ICON_PH "\xC2\xA0\xC2\xA0\xC2\xA0\xC2\xA0"  // four no-break spaces: room for a 16 px icon
+
 static void PutRating(const CString& askId) {  // thumbs up / down under the answer (UTF-8 emoji)
     if(askId.IsEmpty() || !g_hist) return;
     Put(CString("\r\n") + Cp1251ToUtf8(McpTr("Ответ полезен?  ", "Was it helpful?  ", "Полезен ли е отговорът?  ")).c_str(), 0);
-    // the thumbs (U+1F44D/1F44E) are in Segoe UI Symbol since Windows 8; older Windows (7, Server 2008 R2) shows
-    // squares - there a check mark and a cross of the same font
-    OSVERSIONINFO ov;
-    ov.dwOSVersionInfoSize = sizeof(ov);
-    GetVersionEx(&ov);
-    bool thumbs = ov.dwMajorVersion > 6 || (ov.dwMajorVersion == 6 && ov.dwMinorVersion >= 2);
-    Put(thumbs ? "\xF0\x9F\x91\x8D" : "\xE2\x9C\x94", 5, "#rate:up:" + askId);
-    Put("    ", 0);
-    Put(thumbs ? "\xF0\x9F\x91\x8E" : "\xE2\x9C\x98", 6, "#rate:down:" + askId);
+    // icons drawn over placeholders (PaintIcons): the same picture on every Windows, also without emoji fonts
+    Put(ICON_PH, 11, "#rate:up:" + askId);
+    Put("  ", 0);
+    Put(ICON_PH, 11, "#rate:down:" + askId);
+    Put("      ", 0);
+    Put(ICON_PH, 11, "#att:" + askId);  // paperclip: attach an open table to this answer
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
@@ -730,23 +827,10 @@ static bool OnRateLink(const CString& id) {  // true: it was a rating link
     CString rest = id.Mid(6);  // up:<ask> / down:<ask>
     int c = rest.Find(':');
     CString ask = c > 0 ? rest.Mid(c + 1) : CString();
-    for(size_t i = 0; i < g_links.size();)  // one rating per answer: both stop working, the other one turns grey
-        if(g_links[i].id.Find(":" + ask) > 0 && g_links[i].id.Left(6) == "#rate:") {
-            if(g_links[i].id != id) {
-                CHARRANGE keep, cr = {g_links[i].from, g_links[i].to};
-                SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&keep);
-                SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
-                CHARFORMAT2W cf;
-                memset(&cf, 0, sizeof(cf));
-                cf.cbSize = sizeof(cf);
-                cf.dwMask = CFM_COLOR;
-                cf.crTextColor = RGB(200, 200, 200);
-                SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
-                SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&keep);
-            }
-            g_links.erase(g_links.begin() + i);
-        } else
-            i++;
+    for(size_t i = 0; i < g_links.size(); i++)  // one rating per answer: both stop working, the other one turns grey
+        if(g_links[i].id.Find(":" + ask) > 0 && g_links[i].id.Left(6) == "#rate:")
+            g_links[i].id = (g_links[i].id == id ? "#done:" : "#gray:") + g_links[i].id.Mid(6);
+    InvalidateRect(g_hist, NULL, FALSE);
     unsigned tid;
     HANDLE h = (HANDLE)_beginthreadex(NULL, 0, RateThread, new std::string("rate:" + std::string((LPCSTR)rest)), 0, &tid);
     if(h) CloseHandle(h);
@@ -757,20 +841,312 @@ static bool OnRateLink(const CString& id) {  // true: it was a rating link
     return true;
 }
 
+static CString AttachDir() {  // <dialog>\ next to <dialog>.jsonl
+    if(g_dlgFile.IsEmpty()) return CString();
+    CString d = g_dlgFile.Left(g_dlgFile.GetLength() - 6) + "\\";
+    CreateDirectoryA(d, NULL);
+    return d;
+}
+
+// the link "[clip] title" under the answer askId (after its earlier attachments); file is relative to AttachDir
+static void InsertAttachment(const CString& askId, const CString& titleU, const CString& file) {
+    LONG pos = -1;
+    for(size_t i = 0; i < g_links.size(); i++) {
+        const CString& id = g_links[i].id;
+        if(id == "#att:" + askId || id.Left(6 + askId.GetLength() + 1) == "#open:" + askId + "|")
+            if(g_links[i].to > pos) pos = g_links[i].to;
+    }
+    if(pos < 0) return;
+    LONG ln = (LONG)SendMessage(g_hist, EM_EXLINEFROMCHAR, 0, pos);
+    LONG nx = (LONG)SendMessage(g_hist, EM_LINEINDEX, ln + 1, 0);
+    if(nx > pos) pos = nx - 1;  // the end of that line (before its line break)
+    if(pos > HistEnd()) pos = HistEnd();
+    pos = PutAt(pos, "\r\n    ", 0);
+    pos = PutAt(pos, ICON_PH, 11, "#icon:clip");
+    pos = PutAt(pos, " ", 0);
+    PutAt(pos, titleU, 2, "#open:" + askId + "|" + file);
+    LONG e = HistEnd();
+    CHARRANGE ce = {e, e};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&ce);
+    InvalidateRect(g_hist, NULL, FALSE);
+}
+
+static void SaveRec(const char* kind, const CString& headU, const CString& textU, const CString& id);
+
+static void PopupNote(const char* text) {
+    HMENU m = CreatePopupMenu();
+    AppendMenuA(m, MF_STRING | MF_GRAYED, 1, text);
+    POINT pt;
+    GetCursorPos(&pt);
+    TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, g_win, NULL);
+    DestroyMenu(m);
+}
+
+static void AttachMenu(const CString& askId) {
+    std::vector<McpForm> v;
+    McpSheetForms(v);
+    if(v.empty()) {
+        PopupNote(McpTr("Нет открытых таблиц. Откройте отчёт (таблицу) и нажмите скрепку ещё раз.",
+                         "No open tables. Open a report (table) and press the paperclip again.",
+                         "Няма отворени таблици. Отворете справка (таблица) и натиснете кламера отново."));
+        return;
+    }
+    HMENU m = CreatePopupMenu();
+    AppendMenuA(m, MF_STRING | MF_GRAYED, 0, McpTr("Прикрепить к ответу таблицу:", "Attach a table to the answer:", "Прикачи към отговора таблица:"));
+    AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+    for(size_t i = 0; i < v.size() && i < 30; i++) {
+        CString t = v[i].title;
+        t.TrimRight();
+        if(t.Right(1) == "*") t = t.Left(t.GetLength() - 1);
+        t.TrimRight();
+        v[i].title = t;
+        t.Replace("&", "&&");
+        AppendMenuA(m, MF_STRING, 100 + i, t);
+    }
+    POINT pt;
+    GetCursorPos(&pt);
+    int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, g_win, NULL);
+    DestroyMenu(m);
+    if(c < 100) return;
+    const McpForm& f = v[c - 100];
+    CString dir = AttachDir();
+    if(dir.IsEmpty()) return;
+    int n = 1;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(dir + "*.mxl", &fd);
+    if(h != INVALID_HANDLE_VALUE) {
+        do n++;
+        while(FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    CString safe = f.title;
+    for(const char* p = "\\/:*?\"<>|"; *p; p++) safe.Replace(*p, '_');
+    if(safe.GetLength() > 60) safe = safe.Left(60);
+    CString file;
+    file.Format("%d_%s.mxl", n, (LPCSTR)safe);
+    if(!McpSaveSheet(f, dir + file)) {
+        PopupNote(McpTr("Не удалось сохранить таблицу.", "Could not save the table.", "Таблицата не беше запазена."));
+        return;
+    }
+    CString titleU = Cp1251ToUtf8((LPCSTR)f.title).c_str();
+    InsertAttachment(askId, titleU, file);
+    SaveRec("att", titleU, CString(Cp1251ToUtf8((LPCSTR)file).c_str()), askId);  // the record is UTF-8
+}
+
+static bool OnRateLink(const CString& id);
+
+// ---- choices offered by the agent (reply_request choices): clickable lines under the answer
+static CString g_choiceCtxU;  // the agent's question the shown choices answer (UTF-8)
+
+static void Recolor(LONG a, LONG b, COLORREF fg, COLORREF bg, bool bold) {
+    CHARRANGE fr = {a, b};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&fr);
+    CHARFORMAT2W cf;
+    memset(&cf, 0, sizeof(cf));
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+    cf.dwEffects = (bold ? CFE_BOLD : 0) | CFE_AUTOBACKCOLOR;
+    cf.crTextColor = fg;
+    cf.crBackColor = bg;
+    SendMessageW(g_hist, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    CHARRANGE e = {b, b};
+    SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&e);
+}
+
+// the user answered (askU: the text of the question, UTF-8): the choices stop working, the chosen one stays bold
+static void DisableChoices(const CString& askU) {
+    bool any = false;
+    for(size_t i = 0; i < g_links.size(); i++) {
+        if(g_links[i].id.Left(4) != "#ch:") continue;
+        bool sel = g_links[i].id.Mid(4) == askU;
+        Recolor(g_links[i].from, g_links[i].to, sel ? RGB(20, 90, 50) : RGB(150, 150, 150), sel ? RGB(200, 232, 208) : RGB(240, 240, 240), sel);
+        g_links[i].id = (sel ? "#chs:" : "#chx:") + g_links[i].id.Mid(4);
+        any = true;
+    }
+    if(any) InvalidateRect(g_hist, NULL, FALSE);
+}
+
+static void PutChoices(const CString& ctxU, const std::vector<CString>& ch) {
+    if(ch.empty() || !g_hist) return;
+    DisableChoices(CString());
+    g_choiceCtxU = ctxU;
+    for(size_t i = 0; i < ch.size(); i++) {
+        CString n;
+        n.Format(" %u.  ", (unsigned)(i + 1));
+        Put("\r\n ", 13);  // a low empty line: the plates must not touch
+        LONG nl = HistEnd();
+        Put("\r\n    ", 0);
+        FormatRange(nl, nl + 1, 13, CString());  // its line end small too, or the line keeps the normal height
+        Put(n + ch[i] + "  ", 12, "#ch:" + ch[i]);
+    }
+    Put("\r\n ", 13);  // and after the last one
+    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
+}
+
+static void SendAsk(const CString& t, const std::string& extraU);
+
+static void OnChoice(const CString& id) {  // "#ch:<choice, UTF-8>": send it as the next question of the dialog
+    if(g_waiting) {
+        MessageBeep(MB_ICONEXCLAMATION);
+        return;
+    }
+    CString c = Utf8ToCp1251((LPCSTR)id.Mid(4)).c_str();
+    std::string extra;
+    if(!g_choiceCtxU.IsEmpty()) {  // the agent that takes the choice may not remember its question
+        std::string q = (LPCSTR)g_choiceCtxU;
+        if(q.size() > 1500) {
+            size_t n = 1500;
+            while(n > 0 && ((unsigned char)q[n] & 0xC0) == 0x80) n--;
+            q = q.substr(0, n) + "...";
+        }
+        extra = "\n\n" + Cp1251ToUtf8(McpTr("(Выбран вариант из предложенных агентом. Вопрос агента: ",
+                                            "(A choice from the options the agent offered. The agent asked: ",
+                                            "(Избран вариант от предложените от агента. Агентът попита: ")) + q + ")";
+    }
+    SendAsk(c, extra);
+}
+
+static bool OnHashLink(const CString& id) {  // links of the window itself; true: handled
+    if(id.Left(4) == "#ch:") {
+        OnChoice(id);
+        return true;
+    }
+    if(id.Left(5) == "#att:") {
+        AttachMenu(id.Mid(5));
+        return true;
+    }
+    if(id.Left(6) == "#open:") {
+        int bar = id.Find('|');
+        CString file = bar > 0 ? id.Mid(bar + 1) : CString();
+        CString dir = AttachDir();
+        if(dir.IsEmpty() || file.IsEmpty() || GetFileAttributesA(dir + file) == ((DWORD)-1)) {
+            PopupNote(McpTr("Файл вложения не найден.", "The attachment file is missing.", "Файлът на прикачения не е намерен."));
+            return true;
+        }
+        CString title = file;
+        int us = title.Find('_');
+        if(us > 0) title = title.Mid(us + 1);
+        if(title.Right(4).CompareNoCase(".mxl") == 0) title = title.Left(title.GetLength() - 4);
+        HWND mf = MainFrame();
+        if(mf) SetForegroundWindow(mf);
+        if(!McpOpenTableFile(dir + file, title)) MessageBeep(MB_ICONEXCLAMATION);
+        return true;
+    }
+    return OnRateLink(id);
+}
+
 // a rating thumb under the mouse (plain text ranges with "#rate:" ids): its index in g_links or -1
 static int RateAt(LPARAM lp) {
     POINTL pt = {(short)LOWORD(lp), (short)HIWORD(lp)};
     LONG ch = (LONG)SendMessage(g_hist, EM_CHARFROMPOS, 0, (LPARAM)&pt);
     for(size_t i = 0; i < g_links.size(); i++)
-        if(g_links[i].id.Left(6) == "#rate:" && ch >= g_links[i].from && ch < g_links[i].to) return (int)i;
+        if((g_links[i].id.Left(6) == "#rate:" || g_links[i].id.Left(5) == "#att:" || g_links[i].id.Left(4) == "#ch:") &&
+           ch >= g_links[i].from && ch < g_links[i].to)
+            return (int)i;
     return -1;
 }
 
+static HICON AiIcon(int k, int sz) {  // 0 up, 1 down, 2 up grey, 3 down grey, 4 clip
+    static HICON cache[2][5];
+    int z = sz > 16 ? 1 : 0;
+    if(!cache[z][k]) cache[z][k] = (HICON)LoadImageA(g_hInstDll, MAKEINTRESOURCE(IDI_AI_UP + k), IMAGE_ICON, sz, sz, 0);
+    return cache[z][k];
+}
+
+static int IconOf(const CString& id) {
+    if(id.Left(9) == "#rate:up:" || id.Left(9) == "#done:up:") return 0;
+    if(id.Left(11) == "#rate:down:" || id.Left(11) == "#done:down:") return 1;
+    if(id.Left(9) == "#gray:up:") return 2;
+    if(id.Left(11) == "#gray:down:") return 3;
+    if(id.Left(5) == "#att:" || id == "#icon:clip") return 4;
+    return -1;
+}
+
+static void PaintIcons(HWND h, HDC dc, const RECT& cl) {
+    for(size_t i = 0; i < g_links.size(); i++) {
+        int k = IconOf(g_links[i].id);
+        if(k < 0) continue;
+        POINTL a, b;
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&a, g_links[i].from);
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&b, g_links[i].to);
+        int lh = 20;
+        LONG ln = (LONG)SendMessage(h, EM_EXLINEFROMCHAR, 0, g_links[i].from);
+        LONG nx = (LONG)SendMessage(h, EM_LINEINDEX, ln + 1, 0);
+        if(nx > 0) {
+            POINTL c;
+            SendMessage(h, EM_POSFROMCHAR, (WPARAM)&c, nx);
+            if(c.y > a.y) lh = c.y - a.y;
+        }
+        if(a.y + lh < 0 || a.y > cl.bottom) continue;
+        int sz = lh >= 30 ? 24 : 16;
+        int w = (b.y == a.y && b.x > a.x) ? b.x - a.x : sz + 4;
+        HICON ic = AiIcon(k, sz);
+        if(ic) DrawIconEx(dc, a.x + (w - sz) / 2, a.y + (lh - sz) / 2, ic, sz, sz, 0, NULL, DI_NORMAL);
+    }
+}
+
+// a rounded plate in r: white pixels inside become fill (the text stays), then a 1 px frame
+static void PaintPlate(HDC dc, const RECT& r, COLORREF fillC, COLORREF lineC, int round) {
+    int w = r.right - r.left, hh = r.bottom - r.top;
+    if(w <= 8 || hh <= 8) return;
+    HDC md = CreateCompatibleDC(dc);
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -hh;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    DWORD* px = NULL;
+    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&px, NULL, 0);
+    if(!bm) {
+        DeleteDC(md);
+        return;
+    }
+    HGDIOBJ ob = SelectObject(md, bm);
+    BitBlt(md, 0, 0, w, hh, dc, r.left, r.top, SRCCOPY);
+    GdiFlush();
+    HRGN rg = CreateRoundRectRgn(0, 0, w + 1, hh + 1, round, round);
+    DWORD fill = (GetBValue(fillC)) | (GetGValue(fillC) << 8) | (GetRValue(fillC) << 16);
+    for(int y = 0; y < hh; y++)
+        for(int x = 0; x < w; x++) {
+            DWORD& p = px[y * w + x];
+            if((p & 0xFFFFFF) == 0xFFFFFF && PtInRegion(rg, x, y)) p = fill;
+        }
+    HBRUSH br = CreateSolidBrush(lineC);
+    FrameRgn(md, rg, br, 1, 1);
+    DeleteObject(br);
+    DeleteObject(rg);
+    BitBlt(dc, r.left, r.top, w, hh, md, 0, 0, SRCCOPY);
+    SelectObject(md, ob);
+    DeleteObject(bm);
+    DeleteDC(md);
+}
+
+static void PaintChoices(HWND h, HDC dc, const RECT& cl) {
+    for(size_t i = 0; i < g_links.size(); i++) {
+        CString p = g_links[i].id.Left(5);
+        int k = p == "#chs:" ? 1 : p == "#chx:" ? 2 : g_links[i].id.Left(4) == "#ch:" ? 0 : -1;
+        if(k < 0) continue;
+        POINTL a, b;
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&a, g_links[i].from);
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&b, g_links[i].to);
+        int right = (b.y == a.y && b.x > a.x) ? b.x + 2 : cl.right - 6;
+        RECT r = {a.x - 3, a.y - 3, right, a.y + 19};
+        if(r.bottom < 0 || r.top > cl.bottom) continue;
+        static const COLORREF fills[3] = {RGB(222, 242, 228), RGB(200, 232, 208), RGB(244, 244, 244)};
+        static const COLORREF lines[3] = {RGB(130, 190, 150), RGB(60, 140, 90), RGB(205, 205, 205)};
+        PaintPlate(dc, r, fills[k], lines[k], 12);
+    }
+}
+
 static void PaintAskBoxes(HWND h) {
-    if(g_askBoxes.empty()) return;
     RECT cl;
     GetClientRect(h, &cl);
     HDC dc = GetDC(h);
+    // RichEdit may hand out its parent's DC (CS_PARENTDC): without a clip a plate scrolled half out of view
+    // was drawn over the form above the history
+    IntersectClipRect(dc, 0, 0, cl.right, cl.bottom);
     for(size_t i = 0; i < g_askBoxes.size(); i++) {
         POINTL a, b;
         SendMessage(h, EM_POSFROMCHAR, (WPARAM)&a, g_askBoxes[i].from);
@@ -786,42 +1162,10 @@ static void PaintAskBoxes(HWND h) {
         }
         RECT r = {3, a.y - 5, cl.right - 3, b.y + lh + 3};
         if(r.bottom < 0 || r.top > cl.bottom) continue;
-        int w = r.right - r.left, hh = r.bottom - r.top;
-        if(w <= 8 || hh <= 8) continue;
-        // copy the piece, replace the white background inside the rounded box with the plate colour, draw it back
-        HDC md = CreateCompatibleDC(dc);
-        BITMAPINFO bi;
-        memset(&bi, 0, sizeof(bi));
-        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-        bi.bmiHeader.biWidth = w;
-        bi.bmiHeader.biHeight = -hh;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        DWORD* px = NULL;
-        HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&px, NULL, 0);
-        if(!bm) {
-            DeleteDC(md);
-            continue;
-        }
-        HGDIOBJ ob = SelectObject(md, bm);
-        BitBlt(md, 0, 0, w, hh, dc, r.left, r.top, SRCCOPY);
-        GdiFlush();
-        HRGN rg = CreateRoundRectRgn(0, 0, w + 1, hh + 1, 14, 14);
-        DWORD fill = (GetBValue(ASK_FILL)) | (GetGValue(ASK_FILL) << 8) | (GetRValue(ASK_FILL) << 16);
-        for(int y = 0; y < hh; y++)
-            for(int x = 0; x < w; x++) {
-                DWORD& p = px[y * w + x];
-                if((p & 0xFFFFFF) == 0xFFFFFF && PtInRegion(rg, x, y)) p = fill;
-            }
-        HBRUSH br = CreateSolidBrush(ASK_LINE);
-        FrameRgn(md, rg, br, 1, 1);
-        DeleteObject(br);
-        DeleteObject(rg);
-        BitBlt(dc, r.left, r.top, w, hh, md, 0, 0, SRCCOPY);
-        SelectObject(md, ob);
-        DeleteObject(bm);
-        DeleteDC(md);
+        PaintPlate(dc, r, ASK_FILL, ASK_LINE, 14);
     }
+    PaintChoices(h, dc, cl);
+    PaintIcons(h, dc, cl);
     ReleaseDC(h, dc);
 }
 
@@ -846,12 +1190,20 @@ static LRESULT CALLBACK HistProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
     }
+    if(msg == WM_CHAR && wp >= '1' && wp <= '9') {  // the history has the focus: 1-9 pick a choice
+        int k = (int)(wp - '1');
+        for(size_t i = 0; i < g_links.size(); i++)
+            if(g_links[i].id.Left(4) == "#ch:" && k-- == 0) {
+                OnChoice(g_links[i].id);
+                return 0;
+            }
+    }
     if(msg == WM_LBUTTONUP) {
         int i = RateAt(lp);
         if(i >= 0) {
             CString id = g_links[i].id;
             LRESULT r = CallWindowProc(g_histProc, h, msg, wp, lp);
-            OnRateLink(id);
+            OnHashLink(id);
             return r;
         }
     }
@@ -877,16 +1229,21 @@ static void Send() {
     t.TrimLeft();
     t.TrimRight();
     if(t.IsEmpty()) return;
+    if(McpBrokerChatReady()) SetWindowTextA(g_input, "");
+    SendAsk(t, std::string());
+}
+
+// a question (cp1251) to the agent; extraU goes to the agent only, not to the history
+static void SendAsk(const CString& t, const std::string& extraU) {
     if(!McpBrokerChatReady()) {
         Append("", McpTr("Нет связи с MCP-брокером (Сервис > Параметры > MCP). Запрос не отправлен.", "No link to the MCP broker (Service > Options > MCP). The request was not sent.", "Няма връзка с MCP брокера (Сервиз > Параметри > MCP). Заявката не е изпратена."));
         return;
     }
     AppendAsk(t);
-    SetWindowTextA(g_input, "");
     SetState(McpTr("Отправляю...", "Sending...", "Изпращам..."));
     SetWaiting(true);
     AskJob* j = new AskJob;
-    j->text = Cp1251ToUtf8((LPCSTR)t);
+    j->text = Cp1251ToUtf8((LPCSTR)t) + extraU;
     j->user = Cp1251ToUtf8((LPCSTR)McpUserName1C());
     unsigned tid;
     HANDLE h = (HANDLE)_beginthreadex(NULL, 0, AskThread, j, 0, &tid);
@@ -1030,7 +1387,7 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 for(size_t i = 0; i < g_links.size(); i++)
                     if(el->chrg.cpMin >= g_links[i].from && el->chrg.cpMin < g_links[i].to) {
                         CString lid = g_links[i].id;
-                        if(OnRateLink(lid)) break;
+                        if(OnHashLink(lid)) break;
                         HWND mf = MainFrame();
                         if(mf) SetForegroundWindow(mf);
                         if(!McpOpenObjectId(lid)) MessageBeep(MB_ICONEXCLAMATION);
@@ -1138,7 +1495,21 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     who += d;
                 }
                 CString whoU = Cp1251ToUtf8((LPCSTR)who).c_str();
+                std::vector<CString> ch;
+                CString chJoined;
+                const JVal& ca = v.get("choices");
+                if(ca.isArr())
+                    for(size_t i = 0; i < ca.size() && ch.size() < 9; i++) {
+                        CString c = ca.at(i).asStr().c_str();
+                        c.Replace("\r", " ");
+                        c.Replace("\n", " ");
+                        if(c.IsEmpty()) continue;
+                        ch.push_back(c);
+                        chJoined += (chJoined.IsEmpty() ? "" : "\n") + c;
+                    }
+                if(!ch.empty()) SaveRec("ch", whoU, chJoined);
                 AppendU(whoU, textU);
+                PutChoices(textU, ch);
                 SaveRec(kind == "done" ? "done" : "ans", whoU, textU, kind == "done" ? CString(v.get("id").asStr().c_str()) : CString());
                 if(kind == "done") {
                     PutRating(v.get("id").asStr().c_str());

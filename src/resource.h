@@ -44,3 +44,8 @@
 #define IDC_DOT_SERVER 3121
 #define IDC_DOT_LINK 3209
 #define IDC_DOT_REG 3210
+#define IDI_AI_UP 3301
+#define IDI_AI_DOWN 3302
+#define IDI_AI_UP_GRAY 3303
+#define IDI_AI_DOWN_GRAY 3304
+#define IDI_AI_CLIP 3305

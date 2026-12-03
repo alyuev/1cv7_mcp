@@ -1544,6 +1544,13 @@ bool McpOpenObjectId(const CString& id) {
     return g_host.RunModule(code, 0, text);
 }
 
+bool McpOpenTableFile(const CString& path, const CString& title) {  // an attachment of the AI window
+    std::string text;
+    std::string code = std::string("Т = СоздатьОбъект(\"Таблица\");\r\nТ.Открыть(") + CMcpHost::Lit((LPCSTR)path) +
+                       ");\r\nТ.Показать(" + CMcpHost::Lit((LPCSTR)title) + ");\r\n";
+    return g_host.RunModule(code, 0, text);
+}
+
 bool McpBrokerChatReady() {
     return McpServerRunning() && g_broker && g_broker->IsRunning() && g_broker->State() == MCPB_ONLINE;
 }
