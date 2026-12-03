@@ -30,6 +30,7 @@
 #define IDC_L_BNAME 3136
 #define IDC_L_LANG 3137
 #define IDC_LANG 3138
+#define IDC_BANNERMENU 3139
 // "MCP-broker" page
 #define IDD_BROKER_PAGE 3200
 #define IDC_B_ENABLED 3201

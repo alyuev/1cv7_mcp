@@ -24,6 +24,7 @@ static const GUID GUID_McpPage = {0x6e1c3a1d, 0x9b7f, 0x4c1e, {0xa6, 0xb2, 0x1c,
 #define DOT_WARN RGB(235, 130, 0)   // error, no link, waiting
 #define DOT_BAD RGB(210, 40, 40)    // blocked
 #define DOT_OFF RGB(160, 160, 160)  // off / stopped
+extern bool g_mcpPreview;
 #define DEMO_NOTICE_TIMER 2  // ends the badge/banner example
 #define PROBE_TIMER 4  // checks the broker address 0.7 s after it was typed
 #define WM_MCP_PROBE (WM_APP + 90)  // the probe thread is done: wParam = ok, lParam = new std::string (error)
@@ -249,7 +250,8 @@ class CMcpOptPage : public IPropertyPage {
             {IDC_HIGHLIGHT, "Подсветка действий на формах", "Highlight actions on forms", "Осветяване на действията"},
             {IDC_ACTIONWIN, "Окно действий ИИ", "AI actions window", "Прозорец с действия на ИИ"},
             {IDC_BADGE, "Значок ИИ у панелей кнопок", "AI badge in the menu bar", "Значка ИИ в менюто"},
-            {IDC_BANNER, "Плашка с текущим действием", "Banner with the current action", "Лента с текущото действие"},
+            {IDC_BANNER, "Плашка действия", "Action banner", "Лента с действие"},
+            {IDC_BANNERMENU, "в меню", "in menu", "в менюто"},
             {IDC_L_PRODUCT, "Программа:", "Program:", "Програма:"},
             {IDC_LOGLABEL, "Журнал:", "Log:", "Журнал:"},
             {IDC_L_LANG, "Язык:", "Lang.:", "Език:"},
@@ -302,6 +304,7 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_ACTIONWIN, s.actionWindow ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_BADGE, s.badge ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_BANNER, s.banner ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(m_hwnd, IDC_BANNERMENU, s.bannerMenu ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_CONFIRMEXIT, s.confirmExit ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextA(m_hwnd, IDC_LOGFILE, s.logFile);
         SetDlgItemTextA(m_hwnd, IDC_PRODUCT, McpProduct(s));
@@ -366,6 +369,7 @@ class CMcpOptPage : public IPropertyPage {
         s.actionWindow = IsDlgButtonChecked(m_hwnd, IDC_ACTIONWIN) == BST_CHECKED;
         s.badge = IsDlgButtonChecked(m_hwnd, IDC_BADGE) == BST_CHECKED;
         s.banner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
+        s.bannerMenu = IsDlgButtonChecked(m_hwnd, IDC_BANNERMENU) == BST_CHECKED;
         s.confirmExit = IsDlgButtonChecked(m_hwnd, IDC_CONFIRMEXIT) == BST_CHECKED;
         {
             char pb[128];
@@ -711,9 +715,11 @@ class CMcpOptPage : public IPropertyPage {
             case IDC_ACTIONWIN:
             case IDC_BADGE:
             case IDC_BANNER:
+            case IDC_BANNERMENU:
             case IDC_CONFIRMEXIT:
                 if(code == BN_CLICKED) {
                     SetDirty();
+                    g_mcpPreview = true;
                     Preview(id, IsDlgButtonChecked(m_hwnd, id) == BST_CHECKED);
                 }
                 break;
@@ -844,11 +850,14 @@ class CMcpOptPage : public IPropertyPage {
             }
             case IDC_BADGE:
             case IDC_BANNER:
+            case IDC_BANNERMENU:
                 g_mcpBadge = IsDlgButtonChecked(m_hwnd, IDC_BADGE) == BST_CHECKED;
                 g_mcpBanner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
+                g_mcpBannerMenu = IsDlgButtonChecked(m_hwnd, IDC_BANNERMENU) == BST_CHECKED;
+                if(id == IDC_BANNERMENU) on = g_mcpBanner;  // show the example where the banner goes now
                 if(!on) break;
                 EndNoticeDemo();
-                McpNoticeBegin(Cp1251ToUtf8(id == IDC_BANNER ? "Пример: здесь будет текущее действие ИИ"
+                McpNoticeBegin(Cp1251ToUtf8(id != IDC_BADGE ? "Пример: здесь будет текущее действие ИИ"
                                                              : "Пример значка: агент на связи и работает"),
                                Cp1251ToUtf8("ИИ"));
                 m_noticeDemo = TRUE;
@@ -879,11 +888,13 @@ class CMcpOptPage : public IPropertyPage {
         m_exitDemo = FALSE;
     }
     void RevertPreview() {
+        g_mcpPreview = false;
         McpSettings s;
         McpLoadSettings(s);
         g_mcpHighlight = s.highlight != 0;
         g_mcpBadge = s.badge != 0;
         g_mcpBanner = s.banner != 0;
+        g_mcpBannerMenu = s.bannerMenu != 0;
         g_mcpConfirmExit = s.confirmExit != 0;
         if(!McpActionWindowVisible() != !s.actionWindow) McpApplyActionWindow(s.actionWindow);
     }

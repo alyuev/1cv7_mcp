@@ -986,6 +986,8 @@ BOOL McpSettingsExist() {
     return !p.IsEmpty() && GetFileAttributesA(p) != 0xFFFFFFFF;
 }
 
+bool g_mcpPreview = false;
+
 void McpLoadSettings(McpSettings& s) {
     s.port = 8777;
     s.addr = "127.0.0.1";
@@ -998,6 +1000,7 @@ void McpLoadSettings(McpSettings& s) {
     s.actionWindow = FALSE;  // the window of the agent's actions is for admins: off unless switched on
     s.badge = TRUE;
     s.banner = TRUE;
+    s.bannerMenu = TRUE;
     s.confirmExit = TRUE;
     CString p = McpSettingsPath();
     if(p.IsEmpty()) return;
@@ -1017,14 +1020,17 @@ void McpLoadSettings(McpSettings& s) {
     s.actionWindow = GetPrivateProfileIntA("Server", "ActionWindow", 0, p) != 0;
     s.badge = GetPrivateProfileIntA("Server", "Badge", 1, p) != 0;
     s.banner = GetPrivateProfileIntA("Server", "Banner", 1, p) != 0;
+    s.bannerMenu = GetPrivateProfileIntA("Server", "BannerInMenu", 1, p) != 0;
     s.confirmExit = GetPrivateProfileIntA("Server", "ConfirmExit", 1, p) != 0;
     GetPrivateProfileStringA("Server", "Product", "", buf, sizeof(buf), p);
     s.product = buf;
     s.product.TrimLeft();
     s.product.TrimRight();
+    if(g_mcpPreview) return;  // the options page shows unsaved flags as an example: keep them
     g_mcpHighlight = s.highlight != 0;  // what is in the file is what is shown
     g_mcpBadge = s.badge != 0;
     g_mcpBanner = s.banner != 0;
+    g_mcpBannerMenu = s.bannerMenu != 0;
     g_mcpConfirmExit = s.confirmExit != 0;
 }
 
@@ -1044,9 +1050,11 @@ BOOL McpSaveSettings(const McpSettings& s) {
            WritePrivateProfileStringA("Server", "Language", s.language.IsEmpty() ? NULL : (LPCSTR)s.language, p) &&
            WritePrivateProfileStringA("Server", "LogFile", s.logFile.IsEmpty() ? NULL : (LPCSTR)s.logFile, p) &&
            WritePrivateProfileStringA("Server", "ActionWindow", s.actionWindow ? "1" : "0", p) &&
-           (g_mcpBadge = s.badge != 0, g_mcpBanner = s.banner != 0, g_mcpConfirmExit = s.confirmExit != 0, 1) &&
+           (g_mcpPreview = false, g_mcpBadge = s.badge != 0, g_mcpBanner = s.banner != 0, g_mcpBannerMenu = s.bannerMenu != 0,
+            g_mcpConfirmExit = s.confirmExit != 0, 1) &&
            WritePrivateProfileStringA("Server", "Badge", s.badge ? "1" : "0", p) &&
            WritePrivateProfileStringA("Server", "Banner", s.banner ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Server", "BannerInMenu", s.bannerMenu ? "1" : "0", p) &&
            WritePrivateProfileStringA("Server", "Product", s.product.IsEmpty() ? NULL : (LPCSTR)s.product, p) &&
            WritePrivateProfileStringA("Server", "ConfirmExit", s.confirmExit ? "1" : "0", p) &&
            (McpApplyActionWindow(s.actionWindow), 1);

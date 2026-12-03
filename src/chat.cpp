@@ -89,9 +89,11 @@ static void Put(const CString& s, int style, const CString& id = CString()) {
     cf.cbSize = sizeof(cf);
     cf.dwMask = CFM_LINK | CFM_BOLD | CFM_COLOR | CFM_UNDERLINE | CFM_FACE | CFM_BACKCOLOR | CFM_SIZE;
     cf.dwEffects = style == 2 ? (CFE_LINK | CFE_UNDERLINE) : (style == 1 || style == 3) ? CFE_BOLD : 0;
-    if(style != 4) cf.dwEffects |= CFE_AUTOBACKCOLOR;
+    if(style == 8) cf.dwEffects |= CFE_BOLD;
+    if(style != 4 && style < 7) cf.dwEffects |= CFE_AUTOBACKCOLOR;  // 7/8: the user's question on a blue plate
     cf.crTextColor = style == 2 ? RGB(0, 90, 200) : style == 1 ? RGB(90, 50, 160) : style == 4 ? RGB(150, 30, 60) : RGB(20, 20, 20);
-    cf.crBackColor = RGB(236, 236, 240);
+    cf.crBackColor = style >= 7 ? RGB(219, 234, 254) : RGB(236, 236, 240);
+    if(style == 8) cf.crTextColor = RGB(30, 80, 170);
     cf.yHeight = style == 4 ? 180 : (style == 5 || style == 6) ? 260 : 195;
     if(style == 5) cf.crTextColor = RGB(46, 150, 80);
     if(style == 6) cf.crTextColor = RGB(205, 70, 60);
@@ -387,6 +389,8 @@ static void PutRich(const CString& text) {
     if(!buf.IsEmpty()) PutText(buf);
 }
 
+struct AskBox;
+static void ClearAskBoxes();
 static void AppendU(const CString& who, const CString& text) {
     if(!g_hist) return;
     CString t = text;
@@ -395,12 +399,49 @@ static void AppendU(const CString& who, const CString& text) {
     if(HistEnd() > 60000) {  // keep the history short
         SetWindowTextA(g_hist, "");
         g_links.clear();
+        ClearAskBoxes();
     }
     if(GetWindowTextLength(g_hist) > 0) Put("\r\n\r\n", 0);  // every message is a separate paragraph
     if(!who.IsEmpty()) Put(who + ": ", 1);
     PutRich(t);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
 }
+
+// the user's question: "You, 15:06" and the text on a light blue plate, so the eye finds the questions when scrolling
+struct AskBox { LONG from, to; };
+static std::vector<AskBox> g_askBoxes;  // the user's questions in the history: drawn as rounded plates
+static DWORD g_askTick = 0;             // when the last question was sent (for "answered in ...")
+#define ASK_FILL RGB(219, 234, 254)
+#define ASK_LINE RGB(150, 185, 235)
+
+static void AppendAsk(const CString& text) {  // cp1251
+    if(!g_hist) return;
+    CString t = text;
+    t.Replace("\r\n", "\n");
+    t.Replace("\n", "\r\n");
+    if(HistEnd() > 60000) {
+        SetWindowTextA(g_hist, "");
+        g_links.clear();
+        g_askBoxes.clear();
+    }
+    if(GetWindowTextLength(g_hist) > 0) Put("\r\n\r\n", 0);
+    AskBox box;
+    box.from = HistEnd();
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    CString who;
+    who.Format(" %s, %02d:%02d ", McpTr("Вы", "You", "Вие"), st.wHour, st.wMinute);
+    Put(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), 8);
+    Put("\r\n", 0);
+    Put(CString(Cp1251ToUtf8((LPCSTR)(" " + t + " ")).c_str()), 7);
+    box.to = HistEnd();
+    g_askBoxes.push_back(box);
+    g_askTick = GetTickCount();
+    InvalidateRect(g_hist, NULL, FALSE);
+    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
+}
+
+static void ClearAskBoxes() { g_askBoxes.clear(); }
 
 static void Append(const CString& who, const CString& text) {  // texts of the window itself (cp1251)
     AppendU(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), CString(Cp1251ToUtf8((LPCSTR)text).c_str()));
@@ -546,7 +587,77 @@ static int RateAt(LPARAM lp) {
     return -1;
 }
 
+static void PaintAskBoxes(HWND h) {
+    if(g_askBoxes.empty()) return;
+    RECT cl;
+    GetClientRect(h, &cl);
+    HDC dc = GetDC(h);
+    for(size_t i = 0; i < g_askBoxes.size(); i++) {
+        POINTL a, b;
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&a, g_askBoxes[i].from);
+        LONG last = g_askBoxes[i].to - 1;
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&b, last);
+        int lh = 17;
+        LONG ln = (LONG)SendMessage(h, EM_EXLINEFROMCHAR, 0, last);
+        LONG nx = (LONG)SendMessage(h, EM_LINEINDEX, ln + 1, 0);
+        if(nx > 0) {
+            POINTL c;
+            SendMessage(h, EM_POSFROMCHAR, (WPARAM)&c, nx);
+            if(c.y > b.y) lh = c.y - b.y;
+        }
+        RECT r = {3, a.y - 5, cl.right - 3, b.y + lh + 3};
+        if(r.bottom < 0 || r.top > cl.bottom) continue;
+        int w = r.right - r.left, hh = r.bottom - r.top;
+        if(w <= 8 || hh <= 8) continue;
+        // copy the piece, replace the white background inside the rounded box with the plate colour, draw it back
+        HDC md = CreateCompatibleDC(dc);
+        BITMAPINFO bi;
+        memset(&bi, 0, sizeof(bi));
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -hh;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        DWORD* px = NULL;
+        HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&px, NULL, 0);
+        if(!bm) {
+            DeleteDC(md);
+            continue;
+        }
+        HGDIOBJ ob = SelectObject(md, bm);
+        BitBlt(md, 0, 0, w, hh, dc, r.left, r.top, SRCCOPY);
+        GdiFlush();
+        HRGN rg = CreateRoundRectRgn(0, 0, w + 1, hh + 1, 14, 14);
+        DWORD fill = (GetBValue(ASK_FILL)) | (GetGValue(ASK_FILL) << 8) | (GetRValue(ASK_FILL) << 16);
+        for(int y = 0; y < hh; y++)
+            for(int x = 0; x < w; x++) {
+                DWORD& p = px[y * w + x];
+                if((p & 0xFFFFFF) == 0xFFFFFF && PtInRegion(rg, x, y)) p = fill;
+            }
+        HBRUSH br = CreateSolidBrush(ASK_LINE);
+        FrameRgn(md, rg, br, 1, 1);
+        DeleteObject(br);
+        DeleteObject(rg);
+        BitBlt(dc, r.left, r.top, w, hh, md, 0, 0, SRCCOPY);
+        SelectObject(md, ob);
+        DeleteObject(bm);
+        DeleteDC(md);
+    }
+    ReleaseDC(h, dc);
+}
+
 static LRESULT CALLBACK HistProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_PAINT) {
+        LRESULT r = CallWindowProc(g_histProc, h, msg, wp, lp);
+        PaintAskBoxes(h);
+        return r;
+    }
+    if(msg == WM_VSCROLL || msg == WM_MOUSEWHEEL || msg == WM_SIZE) {  // RichEdit scrolls by ScrollWindow: repaint whole
+        LRESULT r = CallWindowProc(g_histProc, h, msg, wp, lp);
+        InvalidateRect(h, NULL, FALSE);
+        return r;
+    }
+
     if(msg == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
         POINT p;
         GetCursorPos(&p);
@@ -591,7 +702,7 @@ static void Send() {
         Append("", McpTr("Нет связи с MCP-брокером (Сервис > Параметры > MCP). Запрос не отправлен.", "No link to the MCP broker (Service > Options > MCP). The request was not sent.", "Няма връзка с MCP брокера (Сервиз > Параметри > MCP). Заявката не е изпратена."));
         return;
     }
-    Append(McpTr("Вы", "You", "Вие"), t);
+    AppendAsk(t);
     SetWindowTextA(g_input, "");
     SetState(McpTr("Отправляю...", "Sending...", "Изпращам..."));
     SetWaiting(true);
@@ -604,7 +715,55 @@ static void Send() {
     else delete j;
 }
 
+// paste the Unicode text of the clipboard as cp1251: the ANSI conversion of Windows follows the keyboard layout
+// (English layout -> Russian text becomes ????)
+static void PasteUnicode(HWND h) {
+    if(!OpenClipboard(h)) return;
+    HANDLE m = GetClipboardData(CF_UNICODETEXT);
+    const wchar_t* w = m ? (const wchar_t*)GlobalLock(m) : NULL;
+    if(w) {
+        int n = WideCharToMultiByte(1251, 0, w, -1, NULL, 0, NULL, NULL);
+        if(n > 0) {
+            std::string a(n, 0);
+            WideCharToMultiByte(1251, 0, w, -1, &a[0], n, NULL, NULL);
+            SendMessageA(h, EM_REPLACESEL, TRUE, (LPARAM)a.c_str());
+        }
+        GlobalUnlock(m);
+    }
+    CloseClipboard();
+}
+
+static void CopyUnicode(HWND h) {  // the selection of the input as Unicode (cp1251 source)
+    DWORD from = 0, to = 0;
+    SendMessage(h, EM_GETSEL, (WPARAM)&from, (LPARAM)&to);
+    if(to <= from) return;
+    int len = GetWindowTextLengthA(h);
+    std::string t(len + 1, 0);
+    GetWindowTextA(h, &t[0], len + 1);
+    std::string sel = t.substr(from, to - from);
+    int n = MultiByteToWideChar(1251, 0, sel.c_str(), -1, NULL, 0);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n * sizeof(wchar_t));
+    if(!g) return;
+    MultiByteToWideChar(1251, 0, sel.c_str(), -1, (wchar_t*)GlobalLock(g), n);
+    GlobalUnlock(g);
+    if(OpenClipboard(h)) {
+        EmptyClipboard();
+        SetClipboardData(CF_UNICODETEXT, g);
+        CloseClipboard();
+    } else
+        GlobalFree(g);
+}
+
 static LRESULT CALLBACK InputProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_COPY || msg == WM_CUT) {
+        CopyUnicode(h);
+        if(msg == WM_CUT) SendMessageA(h, EM_REPLACESEL, TRUE, (LPARAM)"");
+        return 0;
+    }
+    if(msg == WM_PASTE) {
+        PasteUnicode(h);
+        return 0;
+    }
     if(msg == WM_KEYDOWN && wp == VK_RETURN && !(GetKeyState(VK_SHIFT) & 0x8000)) {
         Send();
         return 0;
@@ -616,6 +775,34 @@ static LRESULT CALLBACK InputProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if(msg == WM_GETDLGCODE) return CallWindowProc(g_inputProc, h, msg, wp, lp) | DLGC_WANTALLKEYS;
     return CallWindowProc(g_inputProc, h, msg, wp, lp);
+}
+
+// 1C translates Ctrl+C/V/X/A/Z (and Ctrl/Shift+Insert, Shift+Delete) as its own accelerators before our window
+// gets the key: catch them in the message queue of the main thread and do the edit command ourselves
+static HHOOK g_keyHook = NULL;
+static LRESULT CALLBACK KeyHook(int code, WPARAM wp, LPARAM lp) {
+    MSG* m = (MSG*)lp;
+    if(code == HC_ACTION && wp == PM_REMOVE && m->message == WM_KEYDOWN && (m->hwnd == g_hist || m->hwnd == g_input) &&
+       !(GetKeyState(VK_MENU) & 0x8000)) {
+        bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0, shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        bool edit = m->hwnd == g_input;
+        UINT cmd = 0;
+        if(ctrl && !shift && (m->wParam == 'C' || m->wParam == VK_INSERT)) cmd = WM_COPY;
+        else if(edit && ((ctrl && m->wParam == 'V') || (shift && !ctrl && m->wParam == VK_INSERT))) cmd = WM_PASTE;
+        else if(edit && ((ctrl && m->wParam == 'X') || (shift && !ctrl && m->wParam == VK_DELETE))) cmd = WM_CUT;
+        else if(edit && ctrl && m->wParam == 'Z') cmd = WM_UNDO;
+        else if(ctrl && m->wParam == 'A') cmd = EM_SETSEL;
+        if(cmd) {
+            if(cmd == EM_SETSEL) {
+                CHARRANGE all = {0, -1};
+                if(edit) SendMessage(m->hwnd, EM_SETSEL, 0, -1);
+                else SendMessage(m->hwnd, EM_EXSETSEL, 0, (LPARAM)&all);
+            } else
+                SendMessage(m->hwnd, cmd, 0, 0);
+            m->message = WM_NULL;  // 1C does not see the key
+        }
+    }
+    return CallNextHookEx(g_keyHook, code, wp, lp);
 }
 
 static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -748,7 +935,18 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if(kind == "taken")
                 SetState(text + "...");
             else {
-                AppendU("AI", textU);
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                CString who;
+                who.Format("AI, %02d:%02d", st.wHour, st.wMinute);
+                if(kind == "done" && g_askTick) {
+                    DWORD sec = (GetTickCount() - g_askTick + 500) / 1000;
+                    CString d;
+                    if(sec < 60) d.Format(McpTr(", за %u с", ", in %u s", ", за %u с"), sec);
+                    else d.Format(McpTr(", за %u мин %u с", ", in %u min %u s", ", за %u мин %u с"), sec / 60, sec % 60);
+                    who += d;
+                }
+                AppendU(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), textU);
                 if(kind == "done") {
                     PutRating(v.get("id").asStr().c_str());
                     SetWaiting(false);
@@ -812,6 +1010,7 @@ static void Create() {
     if(re) {
         SendMessage(g_hist, EM_SETEVENTMASK, 0, ENM_LINK);
         SendMessage(g_hist, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+    SendMessage(g_hist, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(14, 14));  // room for the question plates
     }
     g_state = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 0, 0, 10, 10, g_win,
                             (HMENU)ID_STATE, g_hInstDll, NULL);
@@ -821,11 +1020,13 @@ static void Create() {
     g_send = CreateWindowA("BUTTON", McpTr("Отправить", "Send", "Изпрати"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10,
                            g_win, (HMENU)ID_SEND, g_hInstDll, NULL);
     SendMessage(g_hist, WM_SETFONT, (WPARAM)g_font, 0);
+    SendMessage(g_hist, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(14, 14));  // after the font: it may reset them
     SendMessage(g_state, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_input, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_send, WM_SETFONT, (WPARAM)g_font, 0);
     g_inputProc = (WNDPROC)SetWindowLong(g_input, GWL_WNDPROC, (LONG)InputProc);
     g_histProc = (WNDPROC)SetWindowLong(g_hist, GWL_WNDPROC, (LONG)HistProc);
+    if(!g_keyHook) g_keyHook = SetWindowsHookEx(WH_GETMESSAGE, KeyHook, NULL, GetCurrentThreadId());
     Append("", McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
                      "ИИ-агент, который слушает запросы этой базы.",
                      "Write what to do in this base and press Enter (Shift+Enter - new line). An AI agent that listens to this "

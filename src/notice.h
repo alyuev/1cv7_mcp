@@ -8,6 +8,7 @@
 
 extern bool g_mcpBadge;        // setting Badge: the badge
 extern bool g_mcpBanner;       // setting Banner: the banner with the current action
+extern bool g_mcpBannerMenu;   // setting BannerInMenu: the banner in the menu bar left of the badge
 extern bool g_mcpConfirmExit;  // setting ConfirmExit: the card waits 5 s and can be cancelled
 
 // a tool starts in the main thread: badge -> busy; banner (when action is not empty) shows the action.

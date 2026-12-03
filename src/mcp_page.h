@@ -15,6 +15,7 @@ struct McpSettings {
     BOOL actionWindow; // show what the server does in a separate message window
     BOOL badge;        // the badge at the toolbar row: agent connected / busy
     BOOL banner;       // the banner under the toolbars with the agent's current action
+    BOOL bannerMenu;   // the banner in the menu bar left of the badge (else centred under the toolbars)
     BOOL confirmExit;  // before the agent closes 1C: 5 s countdown with Cancel
     CString product;   // how the users call the program (the agent never names the platform); empty = McpDefaultProduct()
 };

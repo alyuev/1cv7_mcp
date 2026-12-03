@@ -59,7 +59,8 @@ BEGIN
     CONTROL         "Подсветка действий на формах",IDC_HIGHLIGHT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,67,122,10
     CONTROL         "Окно действий ИИ",IDC_ACTIONWIN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,79,122,10
     CONTROL         "Значок ИИ у панелей кнопок",IDC_BADGE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,91,122,10
-    CONTROL         "Плашка с текущим действием",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,103,122,10
+    CONTROL         "Плашка действия",IDC_BANNER,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,103,64,10
+    CONTROL         "в меню",IDC_BANNERMENU,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,198,103,58,10
     LTEXT           "Программа:",IDC_L_PRODUCT,10,105,42,8
     EDITTEXT        IDC_PRODUCT,54,103,72,12,ES_AUTOHSCROLL
     LTEXT           "Журнал:",IDC_LOGLABEL,10,120,28,8

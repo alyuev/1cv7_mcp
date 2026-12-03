@@ -26,6 +26,7 @@ bool McpBrokerChatReady();
 
 bool g_mcpBadge = true;
 bool g_mcpBanner = true;
+bool g_mcpBannerMenu = true;
 bool g_mcpConfirmExit = true;
 
 enum { NK_BADGE = 1, NK_BANNER = 2, NK_CARD = 3 };
@@ -53,7 +54,9 @@ static DWORD g_last = 0, g_bannerUntil = 0;
 static int g_bannerAlpha = 0;
 static std::wstring g_bannerText, g_badgeText = L"AI";
 static UINT g_timer = 0;
-static HFONT g_font = NULL, g_bold = NULL, g_small = NULL;
+static HFONT g_font = NULL, g_bold = NULL, g_small = NULL, g_menuFont = NULL;
+static RECT g_badgeRc = {0, 0, 0, 0};  // the badge in the menu bar (screen); empty when it is elsewhere
+static bool g_bannerInMenu = false;     // the banner is placed in the menu bar now
 // the card
 static std::wstring g_cTitle, g_cNote, g_cCount, g_cCancel;
 static bool g_cHasBtn = false, g_cCancelled = false;
@@ -67,6 +70,7 @@ static void Fonts() {
     g_font = CreateFontA(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 5, 0, "Tahoma");
     g_bold = CreateFontA(-17, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 5, 0, "Tahoma");
     g_small = CreateFontA(-12, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 5, 0, "Tahoma");
+    g_menuFont = CreateFontA(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 5, 0, "Tahoma");
 }
 
 static HWND MainFrame() {
@@ -131,11 +135,12 @@ static std::wstring Wide1251(const char* s) {
 }
 
 static void PaintBanner(HDC dc, const RECT& rc) {
-    RoundBox(dc, rc, RGB(38, 38, 40), RGB(0, 0, 0), 0, 14);
+    RoundBox(dc, rc, RGB(38, 38, 40), RGB(0, 0, 0), 0, g_bannerInMenu ? rc.bottom : 14);
     // dot: orange while a tool runs; while the agent works on a request of the AI window - a softly pulsing green;
     // green when it has ended
     int cy = (rc.bottom - rc.top) / 2;
     RECT d = {12, cy - 5, 22, cy + 5};
+    if(g_bannerInMenu) SetRect(&d, 7, cy - 3, 13, cy + 3);
     COLORREF dot = RGB(90, 200, 100);
     if(g_busy)
         dot = RGB(255, 140, 30);
@@ -144,10 +149,10 @@ static void PaintBanner(HDC dc, const RECT& rc) {
         dot = RGB((int)(40 + 80 * k), (int)(90 + 150 * k), (int)(50 + 80 * k));
     }
     RoundBox(dc, d, dot, RGB(0, 0, 0), 0, 10);
-    HGDIOBJ of = SelectObject(dc, g_font);
+    HGDIOBJ of = SelectObject(dc, g_bannerInMenu ? g_menuFont : g_font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
-    RECT t = {32, 0, rc.right - 14, rc.bottom};
+    RECT t = {g_bannerInMenu ? 18 : 32, 0, rc.right - (g_bannerInMenu ? 9 : 14), rc.bottom};
     DrawTextW(dc, g_bannerText.c_str(), -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     SelectObject(dc, of);
 }
@@ -291,16 +296,59 @@ static void LayoutBadge(const RECT& wr) {
         if(mdi && SendMessage(mdi, WM_MDIGETACTIVE, 0, (LPARAM)&maxed) && maxed) right -= 3 * GetSystemMetrics(SM_CXMENUSIZE) + 6;
         if(hh > mh - 2) hh = mh - 2;
         Place(g_badge, right - w, c.y - mh + (mh - hh) / 2 - 1, w, hh, hh);
+        SetRect(&g_badgeRc, right - w, c.y - mh + (mh - hh) / 2 - 1, right, c.y - mh + (mh - hh) / 2 - 1 + hh);
         return;
     }
+    SetRectEmpty(&g_badgeRc);
     int y = wr.top - hh - 5;  // no menu bar: in the toolbar row, right of the buttons
     if(y < mr.top + 30) y = wr.top + 6;
     Place(g_badge, wr.right - w - 10, y, w, hh, hh);
 }
 
+// free room of the menu bar (screen): from the last menu item to the badge (or to the right end, as the badge does)
+static bool MenuBarRoom(RECT& r) {
+    HWND mf = MainFrame();
+    HMENU menu = mf ? GetMenu(mf) : NULL;
+    if(!menu) return false;
+    RECT mr;
+    GetWindowRect(mf, &mr);
+    POINT c = {0, 0};
+    ClientToScreen(mf, &c);
+    int mh = GetSystemMetrics(SM_CYMENU);
+    if(c.y - mh < mr.top) return false;
+    int right = mr.right - GetSystemMetrics(SM_CXFRAME) - 6;
+    HWND mdi = FindWindowExA(mf, NULL, "MDIClient", NULL);
+    BOOL maxed = FALSE;
+    if(mdi && SendMessage(mdi, WM_MDIGETACTIVE, 0, (LPARAM)&maxed) && maxed) right -= 3 * GetSystemMetrics(SM_CXMENUSIZE) + 6;
+    if(g_badge && IsWindowVisible(g_badge) && !IsRectEmpty(&g_badgeRc)) right = g_badgeRc.left - 6;
+    int left = mr.left + 10;
+    for(int i = GetMenuItemCount(menu) - 1; i >= 0; i--) {
+        RECT ir;
+        if(GetMenuItemRect(mf, menu, i, &ir) && ir.right > ir.left) {
+            left = ir.right + 12;
+            break;
+        }
+    }
+    SetRect(&r, left, c.y - mh, right, c.y);
+    return right - left >= 140;  // too narrow: centred under the toolbars as before
+}
+
 static void LayoutBanner(const RECT& wr) {
     if(!g_banner) g_banner = Create(NK_BANNER);
     if(!g_banner) return;
+    RECT mb;
+    if(g_mcpBannerMenu && MenuBarRoom(mb)) {
+        int mh = mb.bottom - mb.top, hh = mh - 2;
+        if(hh > 18) hh = 18;
+        int w = TextWidth(g_menuFont, g_bannerText) + 30;
+        if(w > mb.right - mb.left) w = mb.right - mb.left;  // a long action is cut with ...
+        if(!g_bannerInMenu) InvalidateRect(g_banner, NULL, TRUE);  // mode changed: repaint with the right font
+        g_bannerInMenu = true;
+        Place(g_banner, mb.right - w, mb.top + (mh - hh) / 2 - 1, w, hh, hh);
+        return;
+    }
+    if(g_bannerInMenu) InvalidateRect(g_banner, NULL, TRUE);
+    g_bannerInMenu = false;
     int ww = wr.right - wr.left;
     int w = TextWidth(g_font, g_bannerText) + 50;
     if(w < 320) w = 320;
