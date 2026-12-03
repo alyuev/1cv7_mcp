@@ -31,9 +31,10 @@ bool McpBrokerAskBlocking(const std::string& textUtf8, const std::string& userUt
                           const std::string& stopId = std::string());
 
 enum { WM_CHAT_IN = WM_APP + 71, WM_CHAT_ASKED = WM_APP + 72 };
-enum { ID_HIST = 101, ID_INPUT = 102, ID_SEND = 103, ID_STATE = 104 };
+enum { ID_HIST = 101, ID_INPUT = 102, ID_SEND = 103, ID_STATE = 104, ID_DLG = 105, ID_NEW = 106 };
 
-static HWND g_rcv = NULL, g_win = NULL, g_hist = NULL, g_input = NULL, g_send = NULL, g_state = NULL;
+static HWND g_rcv = NULL, g_win = NULL, g_hist = NULL, g_input = NULL, g_send = NULL, g_state = NULL, g_dlg = NULL, g_new = NULL;
+CString McpSettingsPath();
 static HFONT g_font = NULL;
 static WNDPROC g_inputProc = NULL, g_histProc = NULL;
 static bool g_waiting = false;  // a request is out, no "done" yet
@@ -414,9 +415,10 @@ static DWORD g_askTick = 0;             // when the last question was sent (for 
 #define ASK_FILL RGB(219, 234, 254)
 #define ASK_LINE RGB(150, 185, 235)
 
-static void AppendAsk(const CString& text) {  // cp1251
+// draws a question: header and text are UTF-8 (also used when a saved dialog is shown again)
+static void DrawAsk(const CString& headU, const CString& textU) {
     if(!g_hist) return;
-    CString t = text;
+    CString t = textU;
     t.Replace("\r\n", "\n");
     t.Replace("\n", "\r\n");
     if(HistEnd() > 60000) {
@@ -427,18 +429,193 @@ static void AppendAsk(const CString& text) {  // cp1251
     if(GetWindowTextLength(g_hist) > 0) Put("\r\n\r\n", 0);
     AskBox box;
     box.from = HistEnd();
+    Put(headU, 8);
+    Put("\r\n", 0);
+    Put(" " + t + " ", 7);
+    box.to = HistEnd();
+    g_askBoxes.push_back(box);
+    InvalidateRect(g_hist, NULL, FALSE);
+    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
+}
+
+// ---- saved dialogs: Users\<user>\AI\<YYYY-MM-DD_HHMMSS>.jsonl, one JSON line per message, own dialogs only ----
+static CString g_dlgFile;                 // the file of the dialog shown now (empty: a new dialog, nothing saved yet)
+static std::vector<CString> g_dlgFiles;   // files behind the items of the list (item 0 = "new dialog")
+static CString g_welcome;
+#define DIALOG_KEEP_DAYS 30
+
+static CString DialogDir() {
+    CString p = McpSettingsPath();
+    int k = p.ReverseFind('\\');
+    if(k < 0) return CString();
+    CString d = p.Left(k + 1) + "AI\\";
+    CreateDirectoryA(d, NULL);
+    return d;
+}
+
+static std::string JsonEsc(const char* s) {
+    std::string r;
+    for(; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if(c == '"' || c == '\\') { r += '\\'; r += (char)c; }
+        else if(c == '\n') r += "\\n";
+        else if(c == '\r') r += "\\r";
+        else if(c == '\t') r += "\\t";
+        else if(c < 0x20) { char b[8]; sprintf(b, "\\u%04x", c); r += b; }
+        else r += (char)c;
+    }
+    return r;
+}
+
+static void RefillDialogs();
+
+static void SaveRec(const char* kind, const CString& headU, const CString& textU, const CString& id = CString()) {
+    bool fresh = g_dlgFile.IsEmpty();
+    if(fresh) {
+        CString d = DialogDir();
+        if(d.IsEmpty()) return;
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        g_dlgFile.Format("%s%04d-%02d-%02d_%02d%02d%02d.jsonl", (LPCSTR)d, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    }
+    FILE* f = fopen(g_dlgFile, "ab");
+    if(!f) return;
+    std::string ln = std::string("{\"k\":\"") + kind + "\",\"h\":\"" + JsonEsc(headU) + "\",\"t\":\"" + JsonEsc(textU) +
+                     "\",\"id\":\"" + JsonEsc(id) + "\"}\n";
+    fwrite(ln.data(), 1, ln.size(), f);
+    fclose(f);
+    if(fresh) RefillDialogs();
+}
+
+static void DeleteOldDialogs() {
+    CString d = DialogDir();
+    if(d.IsEmpty()) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    ULONGLONG lim = ((ULONGLONG)now.dwHighDateTime << 32 | now.dwLowDateTime) - (ULONGLONG)DIALOG_KEEP_DAYS * 864000000000;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(d + "*.jsonl", &fd);
+    if(h == INVALID_HANDLE_VALUE) return;
+    do {
+        ULONGLONG t = (ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
+        if(t < lim) DeleteFileA(d + fd.cFileName);
+    } while(FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
+static CString DialogTitle(const CString& path, const CString& name) {  // "03.12 17:03 - the first question"
+    CString t;
+    if(name.GetLength() >= 15) t = name.Mid(8, 2) + "." + name.Mid(5, 2) + " " + name.Mid(11, 2) + ":" + name.Mid(13, 2);
+    FILE* f = fopen(path, "rb");
+    if(f) {
+        char buf[8192];
+        while(fgets(buf, sizeof(buf), f)) {
+            JVal v;
+            std::string e;
+            if(JVal::parse(buf, v, e) && v.get("k").asStr() == "ask") {
+                CString q = Utf8ToCp1251(v.get("t").asStr()).c_str();
+                q.Replace("\r", " ");
+                q.Replace("\n", " ");
+                if(q.GetLength() > 60) q = q.Left(57) + "...";
+                t += " - " + q;
+                break;
+            }
+        }
+        fclose(f);
+    }
+    return t;
+}
+
+static void RefillDialogs() {
+    if(!g_dlg) return;
+    SendMessage(g_dlg, CB_RESETCONTENT, 0, 0);
+    g_dlgFiles.clear();
+    SendMessageA(g_dlg, CB_ADDSTRING, 0, (LPARAM)McpTr("Новый диалог", "New dialog", "Нов диалог"));
+    g_dlgFiles.push_back(CString());
+    CString d = DialogDir();
+    std::vector<CString> names;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = d.IsEmpty() ? INVALID_HANDLE_VALUE : FindFirstFileA(d + "*.jsonl", &fd);
+    if(h != INVALID_HANDLE_VALUE) {
+        do names.push_back(fd.cFileName);
+        while(FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    for(size_t a = 0; a < names.size(); a++)  // newest first (the names are timestamps)
+        for(size_t b = a + 1; b < names.size(); b++)
+            if(names[b] > names[a]) { CString x = names[a]; names[a] = names[b]; names[b] = x; }
+    int sel = 0;
+    for(size_t k = 0; k < names.size(); k++) {
+        CString p = d + names[k];
+        SendMessageA(g_dlg, CB_ADDSTRING, 0, (LPARAM)(LPCSTR)DialogTitle(p, names[k]));
+        g_dlgFiles.push_back(p);
+        if(!p.CompareNoCase(g_dlgFile)) sel = (int)g_dlgFiles.size() - 1;
+    }
+    SendMessage(g_dlg, CB_SETCURSEL, sel, 0);
+}
+
+static void AppendU(const CString& who, const CString& text);
+static void PutRating(const CString& askId);
+
+static void ClearHistory() {
+    SetWindowTextA(g_hist, "");
+    g_links.clear();
+    g_askBoxes.clear();
+}
+
+static void NewDialog() {
+    g_dlgFile.Empty();
+    ClearHistory();
+    AppendU("", CString(Cp1251ToUtf8((LPCSTR)g_welcome).c_str()));
+    RefillDialogs();
+}
+
+static void OpenDialog(const CString& path) {
+    ClearHistory();
+    g_dlgFile = path;
+    {  // "Dialog of 03.12.2026 17:29" on top (also keeps the first plate off the edge)
+        CString n = path.Mid(path.ReverseFind('\\') + 1), h;
+        if(n.GetLength() >= 15)
+            h.Format("%s %s.%s.%s %s:%s", McpTr("Диалог от", "Dialog of", "Диалог от"), (LPCSTR)n.Mid(8, 2), (LPCSTR)n.Mid(5, 2),
+                     (LPCSTR)n.Left(4), (LPCSTR)n.Mid(11, 2), (LPCSTR)n.Mid(13, 2));
+        AppendU("", CString(Cp1251ToUtf8((LPCSTR)h).c_str()));
+    }
+    FILE* f = fopen(path, "rb");
+    if(!f) return;
+    std::string all;
+    char buf[4096];
+    size_t n;
+    while((n = fread(buf, 1, sizeof(buf), f)) > 0) all.append(buf, n);
+    fclose(f);
+    size_t p = 0;
+    while(p < all.size()) {
+        size_t e = all.find('\n', p);
+        if(e == std::string::npos) e = all.size();
+        JVal v;
+        std::string err;
+        if(JVal::parse(all.substr(p, e - p), v, err)) {
+            std::string k = v.get("k").asStr();
+            CString h = v.get("h").asStr().c_str(), t = v.get("t").asStr().c_str();
+            if(k == "ask") DrawAsk(h, t);
+            else {
+                AppendU(h, t);
+                if(k == "done") PutRating(v.get("id").asStr().c_str());
+            }
+        }
+        p = e + 1;
+    }
+    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
+}
+
+static void AppendAsk(const CString& text) {  // the user's question (cp1251): "You, 15:06" on a blue plate, saved
     SYSTEMTIME st;
     GetLocalTime(&st);
     CString who;
     who.Format(" %s, %02d:%02d ", McpTr("Вы", "You", "Вие"), st.wHour, st.wMinute);
-    Put(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), 8);
-    Put("\r\n", 0);
-    Put(CString(Cp1251ToUtf8((LPCSTR)(" " + t + " ")).c_str()), 7);
-    box.to = HistEnd();
-    g_askBoxes.push_back(box);
+    CString headU = Cp1251ToUtf8((LPCSTR)who).c_str(), textU = Cp1251ToUtf8((LPCSTR)text).c_str();
+    DrawAsk(headU, textU);
     g_askTick = GetTickCount();
-    InvalidateRect(g_hist, NULL, FALSE);
-    SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
+    SaveRec("ask", headU, textU);
 }
 
 static void ClearAskBoxes() { g_askBoxes.clear(); }
@@ -492,8 +669,10 @@ static void Layout() {
     if(!g_win) return;
     RECT rc;
     GetClientRect(g_win, &rc);
-    int w = rc.right, h = rc.bottom, m = 8, inH = 54, bw = 92, st = 18;
-    MoveWindow(g_hist, m, m, w - 2 * m, h - inH - st - 4 * m, TRUE);
+    int w = rc.right, h = rc.bottom, m = 8, inH = 54, bw = 92, st = 18, top = 24;
+    MoveWindow(g_dlg, m, m, w - bw - 3 * m, 300, TRUE);
+    MoveWindow(g_new, w - bw - m, m - 1, bw, top, TRUE);
+    MoveWindow(g_hist, m, top + 2 * m, w - 2 * m, h - inH - st - 5 * m - top, TRUE);
     MoveWindow(g_state, m, h - inH - st - 2 * m, w - 2 * m, st, TRUE);
     MoveWindow(g_input, m, h - inH - m, w - bw - 3 * m, inH, TRUE);
     MoveWindow(g_send, w - bw - m, h - inH - m, bw, inH, TRUE);
@@ -866,6 +1045,18 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             Stop();
             return 0;
         }
+        if((LOWORD(wp) == ID_NEW && HIWORD(wp) == BN_CLICKED) || (LOWORD(wp) == ID_DLG && HIWORD(wp) == CBN_SELCHANGE)) {
+            if(g_waiting) {  // the answer belongs to the dialog shown now
+                SetState(McpTr("Дождитесь ответа или нажмите Стоп.", "Wait for the answer or press Stop.", "Изчакайте отговора или натиснете Стоп."));
+                RefillDialogs();
+                return 0;
+            }
+            int i = LOWORD(wp) == ID_NEW ? 0 : (int)SendMessage(g_dlg, CB_GETCURSEL, 0, 0);
+            if(i <= 0 || i >= (int)g_dlgFiles.size()) NewDialog();
+            else OpenDialog(g_dlgFiles[i]);
+            SetFocus(g_input);
+            return 0;
+        }
         if(LOWORD(wp) == ID_SEND) {
             Send();
             SetFocus(g_input);
@@ -946,7 +1137,9 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     else d.Format(McpTr(", за %u мин %u с", ", in %u min %u s", ", за %u мин %u с"), sec / 60, sec % 60);
                     who += d;
                 }
-                AppendU(CString(Cp1251ToUtf8((LPCSTR)who).c_str()), textU);
+                CString whoU = Cp1251ToUtf8((LPCSTR)who).c_str();
+                AppendU(whoU, textU);
+                SaveRec(kind == "done" ? "done" : "ans", whoU, textU, kind == "done" ? CString(v.get("id").asStr().c_str()) : CString());
                 if(kind == "done") {
                     PutRating(v.get("id").asStr().c_str());
                     SetWaiting(false);
@@ -1012,6 +1205,10 @@ static void Create() {
         SendMessage(g_hist, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
     SendMessage(g_hist, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(14, 14));  // room for the question plates
     }
+    g_dlg = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 0, 0, 10, 300,
+                          g_win, (HMENU)ID_DLG, g_hInstDll, NULL);
+    g_new = CreateWindowA("BUTTON", McpTr("Новый", "New", "Нов"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10,
+                          g_win, (HMENU)ID_NEW, g_hInstDll, NULL);
     g_state = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 0, 0, 10, 10, g_win,
                             (HMENU)ID_STATE, g_hInstDll, NULL);
     g_input = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
@@ -1022,17 +1219,22 @@ static void Create() {
     SendMessage(g_hist, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_hist, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(14, 14));  // after the font: it may reset them
     SendMessage(g_state, WM_SETFONT, (WPARAM)g_font, 0);
+    SendMessage(g_dlg, WM_SETFONT, (WPARAM)g_font, 0);
+    SendMessage(g_new, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_input, WM_SETFONT, (WPARAM)g_font, 0);
     SendMessage(g_send, WM_SETFONT, (WPARAM)g_font, 0);
     g_inputProc = (WNDPROC)SetWindowLong(g_input, GWL_WNDPROC, (LONG)InputProc);
     g_histProc = (WNDPROC)SetWindowLong(g_hist, GWL_WNDPROC, (LONG)HistProc);
     if(!g_keyHook) g_keyHook = SetWindowsHookEx(WH_GETMESSAGE, KeyHook, NULL, GetCurrentThreadId());
-    Append("", McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
+    g_welcome = (McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
                      "ИИ-агент, который слушает запросы этой базы.",
                      "Write what to do in this base and press Enter (Shift+Enter - new line). An AI agent that listens to this "
                      "base will do it.",
                      "Напишете какво да се направи в тази база и натиснете Enter (Shift+Enter - нов ред). Заявката ще изпълни "
                      "ИИ агент, който слуша заявките на тази база."));
+    Append("", g_welcome);
+    DeleteOldDialogs();
+    RefillDialogs();
     Layout();
 }
 
