@@ -1083,6 +1083,7 @@ JVal McpServer::ToolsList() {
     p = JVal::object();
     p.set("from_line", Prop("number", "Start line (1-based). Default: last max_lines."));
     p.set("max_lines", Prop("number", "Default 100."));
+    p.set("debug", Prop("boolean", "Diagnostics: list the message documents found (which one is read)."));
     AddWaitProps(p);
     list.push(Tool("read_messages", "Окно сообщений",
                    "Text of the 1C message window. To see only new lines remember total_lines and pass total_lines+1 "

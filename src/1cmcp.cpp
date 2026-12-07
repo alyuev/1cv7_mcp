@@ -691,7 +691,7 @@ class CMcpHost : public McpHost {
             r.set("total_lines", JVal::number(total));
             r.set("from_line", JVal::number((from < 0 ? 0 : from) + 1));
             r.set("lines", lines);
-            if(args.has("debug")) {  // which message documents exist (diagnostics)
+            if(args.get("debug").asBool()) {  // which message documents exist (diagnostics)
                 JVal dl = JVal::array();
                 CWinApp* app = AfxGetApp();
                 POSITION tp = app ? app->GetFirstDocTemplatePosition() : NULL;
