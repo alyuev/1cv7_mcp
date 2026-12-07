@@ -13,6 +13,7 @@
 #define RU_PEND "\xD0\x9E\xD0\xB6\xD0\xB8\xD0\xB4\xD0\xB0\xD0\xB5\xD1\x82 \xD0\xBF\xD0\xBE\xD0\xB4\xD1\x82\xD0\xB2\xD0\xB5\xD1\x80\xD0\xB6\xD0\xB4\xD0\xB5\xD0\xBD\xD0\xB8\xD1\x8F \xD0\xB0\xD0\xB4\xD0\xBC\xD0\xB8\xD0\xBD\xD0\xB8\xD1\x81\xD1\x82\xD1\x80\xD0\xB0\xD1\x82\xD0\xBE\xD1\x80\xD0\xBE\xD0\xBC \xD0\xB1\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB5\xD1\x80\xD0\xB0"  // Ожидает подтверждения администратором брокера
 #define RU_ONLINE "\xD0\x9F\xD0\xBE\xD0\xB4\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB5\xD0\xBD\xD0\xBE \xD0\xBA \xD0\xB1\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB5\xD1\x80\xD1\x83"  // Подключено к брокеру
 #define RU_BLOCK "\xD0\x97\xD0\xB0\xD0\xB1\xD0\xBB\xD0\xBE\xD0\xBA\xD0\xB8\xD1\x80\xD0\xBE\xD0\xB2\xD0\xB0\xD0\xBD\xD0\xBE \xD0\xB0\xD0\xB4\xD0\xBC\xD0\xB8\xD0\xBD\xD0\xB8\xD1\x81\xD1\x82\xD1\x80\xD0\xB0\xD1\x82\xD0\xBE\xD1\x80\xD0\xBE\xD0\xBC \xD0\xB1\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB5\xD1\x80\xD0\xB0"  // Заблокировано администратором брокера
+#define RU_TAKEN "ID \xD0\xB1\xD0\xB0\xD0\xB7\xD1\x8B \xD1\x83\xD0\xB6\xD0\xB5 \xD0\xB7\xD0\xB0\xD0\xBD\xD1\x8F\xD1\x82 \xD0\xBD\xD0\xB0 \xD0\xB1\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB5\xD1\x80\xD0\xB5 - \xD1\x83\xD0\xBA\xD0\xB0\xD0\xB6\xD0\xB8\xD1\x82\xD0\xB5 \xD0\xB4\xD1\x80\xD1\x83\xD0\xB3\xD0\xBE\xD0\xB9 ID"  // ID базы уже занят на брокере - укажите другой ID
 
 McpBroker::McpBroker()
     : m_server(NULL), m_thread(NULL), m_stop(NULL), m_state(MCPB_OFF), m_calls(0), m_linkOk(0), m_reg(REG_UNKNOWN), m_lastAnswer(0), m_inet(NULL), m_port(0), m_https(true) {
@@ -177,7 +178,7 @@ std::string McpBroker::StateText() {
         case MCPB_CONNECTING: s = RU_CONN; if(!err.empty()) s += " (" + err + ")"; break;
         case MCPB_PENDING: s = RU_PEND; break;
         case MCPB_ONLINE: s = RU_ONLINE; break;
-        case MCPB_BLOCKED: s = RU_BLOCK; break;
+        case MCPB_BLOCKED: s = m_reg == REG_TAKEN ? RU_TAKEN : RU_BLOCK; break;
     }
     if(!name.empty() && m_state != MCPB_OFF) s += ": " + name;
     return s;
@@ -301,6 +302,17 @@ void McpBroker::Run() {
                 InterlockedExchange(&m_reg, REG_BLOCKED);
                 wait = 30000;
                 continue;
+            }
+            if(st == 422) {  // the wanted base ID is taken on the broker: wait for another ID (Register again)
+                JVal fv;
+                std::string fe;
+                if(JVal::parse(resp, fv, fe) && fv.get("status").asStr() == "name_taken") {
+                    SetError("base ID is taken on the broker");
+                    InterlockedExchange(&m_state, MCPB_BLOCKED);
+                    InterlockedExchange(&m_reg, REG_TAKEN);
+                    wait = 60000;
+                    continue;
+                }
             }
             if(st != 200) {
                 InterlockedExchange(&m_state, MCPB_CONNECTING);

@@ -52,7 +52,7 @@ class McpBroker {
     // Two separate things for the user: is there a link to the broker, and did the admin approve the base.
     bool LinkOk() const { return m_linkOk != 0; }  // the last request got an HTTP answer
     long SecondsSinceAnswer() const;               // -1 = no answer yet
-    enum { REG_UNKNOWN = 0, REG_PENDING, REG_ACTIVE, REG_BLOCKED };
+    enum { REG_UNKNOWN = 0, REG_PENDING, REG_ACTIVE, REG_BLOCKED, REG_TAKEN };  // REG_TAKEN: the wanted base ID is taken on the broker
     int Reg() const { return (int)m_reg; }         // what the broker said about this base
     std::string LastError();                       // network/HTTP error of the last failed request (English)
 

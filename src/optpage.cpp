@@ -772,6 +772,7 @@ class CMcpOptPage : public IPropertyPage {
                                "MCP", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                     McpBrokerSettings b;
                     McpLoadBroker(b);
+                    ReadBroker(b);  // the ID / address typed on the screen (not yet applied) go into the new request
                     McpBrokerNewKey(b);
                     McpSaveBroker(b);
                     m_brokerErr = McpBrokerApply();

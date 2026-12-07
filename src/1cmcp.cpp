@@ -1609,6 +1609,7 @@ int McpBrokerRegState() {
         case McpBroker::REG_ACTIVE: return 1;
         case McpBroker::REG_PENDING: return 2;
         case McpBroker::REG_BLOCKED: return 3;
+        case McpBroker::REG_TAKEN: return 3;
     }
     return 0;
 }
@@ -1628,6 +1629,9 @@ CString McpBrokerRegText() {
             return McpTr("Регистрация: подтверждена", "Registration: approved", "Регистрация: одобрена");
         case McpBroker::REG_BLOCKED:
             return McpTr("Регистрация: ЗАБЛОКИРОВАНА администратором", "Registration: BLOCKED by the admin", "Регистрация: БЛОКИРАНА от администратора");
+        case McpBroker::REG_TAKEN:
+            return CString(McpTr("Регистрация: ID «", "Registration: ID '", "Регистрация: ID «")) + b.name +
+                   McpTr("» занят - введите другой", "' is taken - enter another", "» е зает - въведете друго");
     }
     return McpTr("Регистрация: нет ответа брокера", "Registration: no answer from the broker", "Регистрация: няма отговор от брокера");
 }
