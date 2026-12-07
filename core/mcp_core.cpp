@@ -876,11 +876,13 @@ JVal McpServer::ToolsList() {
                    p, "task_id", true));
 
     p = JVal::object();
-    p.set("button", Prop("string", "Button text: OK, Да, Нет, Отмена."));
+    p.set("button", Prop("string", "Button text: OK, Да, Нет, Отмена; or Esc, Enter, close."));
     p.set("hwnd", Prop("string", "Dialog window (default: active modal)."));
     list.push(Tool("dialog_button", "Нажать кнопку в диалоге",
                    "Presses a button in a modal 1C window to free 1C. Button names: buttons field of a pending task, "
-                   "status, screen. Does not wait; fetch the task result with get_task.",
+                   "status, screen. Does not wait; fetch the task result with get_task. A window with no buttons listed "
+                   "(Internet Explorer \"Script Error\", HTML mail editor): pass its label (sent as Alt+first letter, e.g. No), "
+                   "\"Esc\", \"Enter\" or \"close\" (closes the window like its X). Never send or confirm what the window offers to send.",
                    p, "button", false));
 
     if(m_cfg.allowCode) {
@@ -1400,6 +1402,44 @@ std::string McpServer::ToolDialogButton(const JVal& args, bool& isError) {
         else if(!want.empty() && !partial && t.find(want) != std::wstring::npos) partial = c;
     }
     HWND btn = exact ? exact : partial;
+    std::wstring keyw = want;
+    bool isKey = keyw == L"esc" || keyw == L"escape" || keyw == L"enter" || keyw == L"close";
+    if((!btn && seen.empty() && !want.empty()) || (isKey && !exact)) {
+        // a window without Windows buttons (Internet Explorer "Script Error", HTML editors): its buttons are
+        // drawn inside the page. Close it from here, not through the 1C queue (that waits for this very window).
+        std::string dlgText = WndText(dlg), cls = WndClass(dlg);
+        if(keyw == L"close") {
+            PostMessageW(dlg, WM_CLOSE, 0, 0);
+            return "окно \"" + dlgText + "\" (" + cls + ") закрыто (WM_CLOSE)";
+        }
+        int vk = keyw == L"esc" || keyw == L"escape" ? VK_ESCAPE : keyw == L"enter" ? VK_RETURN : 0;
+        bool alt = false;
+        if(!vk) {  // a label: Alt + its first letter (&Yes, &No)
+            wchar_t c0 = want[0];
+            if(c0 == L'д') c0 = L'y'; else if(c0 == L'н') c0 = L'n'; else if(c0 == L'о') c0 = L'c';
+            vk = (int)(unsigned short)VkKeyScanW(c0) & 0xFF;
+            alt = true;
+        }
+        HWND target = dlg;
+        HWND ie = FindWindowExW(dlg, NULL, L"Internet Explorer_Server", NULL);
+        if(!ie) { HWND sh = FindWindowExW(dlg, NULL, L"Shell DocObject View", NULL); if(sh) ie = FindWindowExW(sh, NULL, L"Internet Explorer_Server", NULL); }
+        if(ie) target = ie;
+        // window messages only: real keystrokes would take the focus from the user. Esc/Enter = the dialog's
+        // Cancel/OK command (#32770 and most dialogs), plus the key itself for HTML windows.
+        UINT sc = MapVirtualKeyA(vk, 0);
+        if(vk == VK_ESCAPE) PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0);
+        else if(vk == VK_RETURN) PostMessageW(dlg, WM_COMMAND, IDOK, 0);
+        PostMessageW(target, alt ? WM_SYSKEYDOWN : WM_KEYDOWN, vk, 1 | (sc << 16) | (alt ? (1 << 29) : 0));
+        PostMessageW(target, alt ? WM_SYSKEYUP : WM_KEYUP, vk, 1 | (sc << 16) | (alt ? (1 << 29) : 0) | (3u << 30));
+        Sleep(300);
+        bool gone = !IsWindow(dlg) || !IsWindowVisible(dlg);
+        char kb[48];
+        sprintf(kb, "%s%s", alt ? "Alt+" : "", vk == VK_ESCAPE ? "Esc" : vk == VK_RETURN ? "Enter" : "");
+        std::string ks = kb;
+        if(alt) ks += (char)toupper(vk);
+        return "в окне \"" + dlgText + "\" (" + cls + ") нажато " + ks +
+               (gone ? "; окно закрылось" : "; окно ещё открыто - попробуйте button=\"Esc\" или \"close\"");
+    }
     if(!btn) {
         isError = true;
         return "кнопка не найдена. Доступные кнопки: " + seen;
