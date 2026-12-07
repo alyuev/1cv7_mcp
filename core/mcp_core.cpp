@@ -1083,11 +1083,16 @@ JVal McpServer::ToolsList() {
     p = JVal::object();
     p.set("from_line", Prop("number", "Start line (1-based). Default: last max_lines."));
     p.set("max_lines", Prop("number", "Default 100."));
+    p.set("all", Prop("boolean", "Every line, not only errors and a short tail."));
     p.set("debug", Prop("boolean", "Diagnostics: list the message windows found (which one is read)."));
     AddWaitProps(p);
     list.push(Tool("read_messages", "Окно сообщений",
-                   "Text of the 1C message window. To see only new lines remember total_lines and pass total_lines+1 "
-                   "as from_line. Output of your own code: messages field of run_code.",
+                   "The 1C message window, errors first. errors: lines with an icon (err = code line of a runtime error, "
+                   "> = its description, !!! / ! = messages marked so), each with its line number; lines: the other lines - "
+                   "all if up to 20, else the first 3 and the last 5 (skipped = how many left out), repeats shown once (xN). "
+                   "all=true: every line. Only new lines: pass next_from_line of the previous call as from_line. "
+                   "The window itself is not changed. Tool calls return what they printed the same way "
+                   "(message_errors, messages, messages_skipped).",
                    p, NULL, true));
 
     p = JVal::object();

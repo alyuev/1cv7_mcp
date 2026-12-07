@@ -149,6 +149,104 @@ static JVal MsgLines(int from, int count) {  // from is 0-based
     return arr;
 }
 
+
+// ---------------------------------------------------------------- message window: filter (the window itself is not changed)
+// The icon of a line (GetSymbol, checked 2026-12-07): 1 none, 2 "!", 4 "!!!", 5 "i", 7 err (the code line of a
+// runtime error), 0 the line after it ({module(line)}: description).
+static const char* MsgTag(int s) {
+    switch(s) {
+        case 7: return "err ";
+        case 0: return "> ";
+        case 4: return "!!! ";
+        case 2: return "! ";
+        case 5: return "i ";
+    }
+    return "";
+}
+
+static bool MsgImportant(int s) {
+    return s == 7 || s == 0 || s == 4 || s == 2;
+}
+
+struct MsgOut {
+    JVal arr;
+    std::string last;
+    int rep;
+    MsgOut() : arr(JVal::array()), rep(0) {}
+    void flush() {
+        if(rep > 0 && arr.size()) {
+            char b[40];
+            sprintf(b, "  (x%d)", rep + 1);
+            JVal t = JVal::array();
+            for(size_t k = 0; k + 1 < arr.size(); k++) t.push(arr.at(k));
+            t.push(JVal::string(arr.at(arr.size() - 1).asStr() + b));
+            arr = t;
+        }
+        rep = 0;
+    }
+    void add(const std::string& key, const std::string& shown) {  // the same line again: counted, not repeated
+        if(arr.size() && key == last) { rep++; return; }
+        flush();
+        last = key;
+        arr.push(JVal::string(shown));
+    }
+};
+
+// Lines [from, end of window): errors (with line numbers) and the other lines - all when there are few of them
+// (or when all), else the first 3 and the last 5. Returns the number of other lines left out.
+static int MsgPick(int from, int maxl, bool all, JVal& errors, JVal& lines) {
+    MsgOut eo, lo;
+    CTextDocument* d = MsgDoc();
+    int skipped = 0;
+    if(d) {
+        int n = d->GetLineCount();
+        if(n > 0) {  // the editor keeps one empty line at the end
+            CString z;
+            d->GetLine(n - 1, z);
+            z.TrimRight("\r\n");
+            if(z.IsEmpty()) n--;
+        }
+        if(from < 0) from = 0;
+        int to = n;
+        if(all && to > from + maxl) to = from + maxl;
+        int ord = 0;
+        for(int i = from; i < to; i++) if(!MsgImportant(((CMainMessageHandler*)d)->GetSymbol((unsigned)i))) ord++;
+        bool few = all || ord <= 20;
+        int k = 0;
+        for(int j = from; j < to; j++) {
+            int i = j;
+            CString s;
+            d->GetLine(i, s);
+            s.TrimRight("\r\n");
+            int sym = ((CMainMessageHandler*)d)->GetSymbol((unsigned)i);
+            std::string txt = MsgTag(sym) + Cp1251ToUtf8((LPCSTR)s);
+            if(MsgImportant(sym)) {
+                char b[16];
+                sprintf(b, "%d: ", i + 1);
+                eo.add(txt, b + txt);
+                if(!all) continue;
+            }
+            if(few || k < 3 || k >= ord - 5) lo.add(txt, txt);
+            else skipped++;
+            if(!MsgImportant(sym)) k++;
+        }
+    }
+    eo.flush();
+    lo.flush();
+    errors = eo.arr;
+    lines = lo.arr;
+    return skipped;
+}
+
+static void MsgSetNew(JVal& r, int msgBefore) {  // what a tool call printed: errors first, the rest shortened
+    if(MsgLineCount() <= msgBefore) return;
+    JVal errors, lines;
+    int skipped = MsgPick(msgBefore, 1000000, false, errors, lines);
+    if(errors.size()) r.set("message_errors", errors);
+    if(lines.size()) r.set("messages", lines);
+    if(skipped) r.set("messages_skipped", JVal::number(skipped));
+}
+
 // ---------------------------------------------------------------- host
 static std::string ValueJson(const CValue& v, JVal& out) {
     out.set("type", JVal::string(Cp1251ToUtf8(v.GetTypeString() ? v.GetTypeString() : "")));
@@ -630,11 +728,7 @@ class CMcpHost : public McpHost {
             r.set("keys", info);
             if(!ok) r.set("error", JVal::string(err));
             r.set("forms", McpFormsJson());
-            int msgAfter = MsgLineCount();
-            if(msgAfter > msgBefore) {
-                JVal lines = MsgLines(msgBefore, 200);
-                if(lines.size()) r.set("messages", lines);
-            }
+            MsgSetNew(r, msgBefore);
             text = r.dump();
             return ok;
         }
@@ -673,11 +767,7 @@ class CMcpHost : public McpHost {
                 r.set("code", JVal::number(code));
             }
             if(!ok) r.set("error", JVal::string(err));
-            int msgAfter = MsgLineCount();
-            if(msgAfter > msgBefore) {
-                JVal lines = MsgLines(msgBefore, 200);
-                if(lines.size()) r.set("messages", lines);
-            }
+            MsgSetNew(r, msgBefore);
             text = r.dump();
             return ok;
         }
@@ -687,10 +777,15 @@ class CMcpHost : public McpHost {
             int maxl = (int)args.get("max_lines").asNum(100);
             if(maxl < 1) maxl = 1;
             int from = args.has("from_line") ? (int)args.get("from_line").asNum(1) - 1 : total - maxl;
-            JVal lines = MsgLines(from < 0 ? 0 : from, maxl);
+            bool all = args.get("all").asBool();
+            JVal errors, lines;
+            int skipped = MsgPick(from < 0 ? 0 : from, maxl, all, errors, lines);
             r.set("total_lines", JVal::number(total));
             r.set("from_line", JVal::number((from < 0 ? 0 : from) + 1));
+            r.set("next_from_line", JVal::number(total + 1));
+            if(errors.size()) r.set("errors", errors);
             r.set("lines", lines);
+            if(skipped) r.set("skipped", JVal::number(skipped));
             if(args.get("debug").asBool()) {  // which message documents exist (diagnostics)
                 JVal dl = JVal::array();
                 CWinApp* app = AfxGetApp();
@@ -712,6 +807,17 @@ class CMcpHost : public McpHost {
                     }
                 }
                 r.set("docs", dl);
+                {   // experiment: the line marker (icon) of the message window
+                    JVal sl = JVal::array();
+                    CTextDocument* md = MsgDoc();
+                    int n2 = md ? md->GetLineCount() : 0;
+                    for(int i = (from < 0 ? 0 : from); md && i < n2 && i < (from < 0 ? 0 : from) + maxl; i++) {
+                        CString one;
+                        one.Format("%d:%d", i + 1, ((CMainMessageHandler*)md)->GetSymbol((unsigned)i));
+                        sl.push(JVal::string((LPCSTR)one));
+                    }
+                    r.set("symbols", sl);
+                }
             }
             if(!MsgDoc()) r.set("note", JVal::string(Cp1251ToUtf8("окно сообщений ещё не создано (сообщений не было)")));
             text = r.dump();
@@ -822,11 +928,7 @@ class CMcpHost : public McpHost {
             if(m->m_errLine > offset) r.set("line", JVal::number(m->m_errLine - offset));
         }
         delete m;
-        int msgAfter = MsgLineCount();
-        if(msgAfter > msgBefore) {
-            JVal lines = MsgLines(msgBefore, 200);
-            if(lines.size()) r.set("messages", lines);
-        }
+        MsgSetNew(r, msgBefore);
         text = r.dump();
         return ok;
     }
