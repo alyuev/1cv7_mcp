@@ -184,6 +184,23 @@ bool McpServer::Start(const McpConfig& cfg, McpHost* host, std::string& err) {
         m_listen = (unsigned int)INVALID_SOCKET;
         if(lastErr != WSAEADDRINUSE && lastErr != WSAEACCES) break;  // another trouble: the next port will not help
     }
+    if(!bound && (lastErr == WSAEADDRINUSE || lastErr == WSAEACCES)) {
+        // the whole range is taken or reserved by Windows (WinNAT/Hyper-V exclude port ranges, WSA error 10013):
+        // any free port from the system, so the server and the broker link still work (bug 2026-12-07)
+        m_listen = (unsigned int)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if((SOCKET)m_listen != INVALID_SOCKET) {
+            sa.sin_port = 0;
+            int sl = sizeof(sa);
+            if(bind((SOCKET)m_listen, (sockaddr*)&sa, sizeof(sa)) == 0 && listen((SOCKET)m_listen, 16) == 0 &&
+               getsockname((SOCKET)m_listen, (sockaddr*)&sa, &sl) == 0) {
+                m_cfg.port = ntohs(sa.sin_port);
+                bound = true;
+            } else {
+                closesocket((SOCKET)m_listen);
+                m_listen = (unsigned int)INVALID_SOCKET;
+            }
+        }
+    }
     if(!bound) {
         char buf[160];
         sprintf(buf, "cannot listen on %s:%d%s (WSA error %d)", m_cfg.bindAddr.c_str(), wantPort,

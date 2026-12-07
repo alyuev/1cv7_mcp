@@ -298,3 +298,7 @@ void McpMsgWrite(const CString& text, int kind) {
     }
     g_doc->WriteMessage(text, mm, FALSE);
 }
+
+void* McpMsgDoc() {
+    return g_doc;
+}

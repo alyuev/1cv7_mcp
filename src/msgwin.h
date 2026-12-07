@@ -12,6 +12,8 @@ BOOL McpMsgShow(BOOL show);
 BOOL McpMsgVisible();
 BOOL McpMsgExists();
 void McpMsgClear();
+// our own document (or NULL) - read_messages must skip it
+void* McpMsgDoc();
 // one line (CP1251) with the marker of its kind (MCP_REP_*); dropped when there is no window to show it in
 void McpMsgWrite(const CString& cp1251, int kind);
 

@@ -86,7 +86,7 @@ static BOOL CALLBACK FindMsgView(HWND h, LPARAM lp) {
     CWnd* w = CWnd::FromHandlePermanent(h);
     if(w && w->IsKindOf(RUNTIME_CLASS(CView))) {
         CDocument* d = ((CView*)w)->GetDocument();
-        if(d && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler")) {
+        if(d && d != (CDocument*)McpMsgDoc() && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler")) {
             *(CDocument**)lp = d;
             return FALSE;
         }
@@ -95,20 +95,27 @@ static BOOL CALLBACK FindMsgView(HWND h, LPARAM lp) {
 }
 
 static CTextDocument* MsgDoc() {
-    if(g_msgDoc) return g_msgDoc;
+    // no cache: the message window can be closed and opened again (a new document), and the template also holds
+    // our own action window (msgwin.cpp) - a cached or first-found document gave an empty window (bug 2026-12-07)
+    g_msgDoc = NULL;
     CDocument* found = NULL;
-    CWinApp* app = AfxGetApp();
+    CDocument* own = (CDocument*)McpMsgDoc();
+    // the window on screen first: its document is not in the template's list (there only an empty one with
+    // no view - read_messages returned nothing while the window was full, 2026-12-07)
+    if(AfxGetMainWnd()) EnumChildWindows(AfxGetMainWnd()->m_hWnd, FindMsgView, (LPARAM)&found);
+    CWinApp* app = found ? NULL : AfxGetApp();
     if(app) {
         POSITION tp = app->GetFirstDocTemplatePosition();
-        while(tp && !found) {
+        while(tp) {
             CDocTemplate* t = app->GetNextDocTemplate(tp);
             POSITION dp = t->GetFirstDocPosition();
             while(dp) {
                 CDocument* d = t->GetNextDoc(dp);
-                if(d && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler")) {
+                // several message documents (the standard window, FormEx "ќкно—ообщений" that the configuration may
+                // print into, empty hidden ones): take the one with text, the longest
+                if(d && d != own && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler") &&
+                   (!found || ((CTextDocument*)d)->GetLineCount() > ((CTextDocument*)found)->GetLineCount()))
                     found = d;
-                    break;
-                }
             }
         }
     }
@@ -684,6 +691,28 @@ class CMcpHost : public McpHost {
             r.set("total_lines", JVal::number(total));
             r.set("from_line", JVal::number((from < 0 ? 0 : from) + 1));
             r.set("lines", lines);
+            if(args.has("debug")) {  // which message documents exist (diagnostics)
+                JVal dl = JVal::array();
+                CWinApp* app = AfxGetApp();
+                POSITION tp = app ? app->GetFirstDocTemplatePosition() : NULL;
+                while(tp) {
+                    CDocTemplate* t = app->GetNextDocTemplate(tp);
+                    POSITION dp = t->GetFirstDocPosition();
+                    while(dp) {
+                        CDocument* d = t->GetNextDoc(dp);
+                        if(!d) continue;
+                        CString one;
+                        int vis = 0, nv = 0;
+                        POSITION vp = d->GetFirstViewPosition();
+                        while(vp) { CView* v = d->GetNextView(vp); nv++; if(v && ::IsWindowVisible(v->m_hWnd)) vis++; }
+                        int lc = d->IsKindOf(RUNTIME_CLASS(CTextDocument)) ? ((CTextDocument*)d)->GetLineCount() : -1;
+                        one.Format("%s %p lines=%d views=%d visible=%d%s", d->GetRuntimeClass()->m_lpszClassName, d, lc, nv, vis,
+                                   d == (CDocument*)McpMsgDoc() ? " own" : (d == (CDocument*)MsgDoc() ? " chosen" : ""));
+                        dl.push(JVal::string(Cp1251ToUtf8((LPCSTR)one)));
+                    }
+                }
+                r.set("docs", dl);
+            }
             if(!MsgDoc()) r.set("note", JVal::string(Cp1251ToUtf8("окно сообщений ещЄ не создано (сообщений не было)")));
             text = r.dump();
             return true;
