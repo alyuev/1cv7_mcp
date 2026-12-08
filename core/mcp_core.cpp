@@ -858,7 +858,8 @@ JVal McpServer::ToolsList() {
     p = JVal::object();
     p.set("hwnd", Prop("string", "Show controls of this window."));
     list.push(Tool("screen", "Окна 1С",
-                   "Windows of the 1C process: main, open forms, dialogs; for a modal window its texts and buttons. Instant.",
+                   "Windows of the 1C process: main, open forms, dialogs; for a modal window its texts and buttons; for an open "
+                   "popup menu (popup_menu) its items - choose one with dialog_button, never blind arrow keys. Instant.",
                    p, NULL, true));
 
     p = JVal::object();
@@ -876,7 +877,8 @@ JVal McpServer::ToolsList() {
                    p, "task_id", true));
 
     p = JVal::object();
-    p.set("button", Prop("string", "Button text: OK, Да, Нет, Отмена; or Esc, Enter, close."));
+    p.set("button", Prop("string", "Button text: OK, Да, Нет, Отмена; or Esc, Enter, close. For an open popup menu "
+                                   "(screen.popup_menu): item text or its number n."));
     p.set("hwnd", Prop("string", "Dialog window (default: active modal)."));
     list.push(Tool("dialog_button", "Нажать кнопку в диалоге",
                    "Presses a button in a modal 1C window to free 1C. Button names: buttons field of a pending task, "
@@ -1265,6 +1267,93 @@ static BOOL CALLBACK EnumKids(HWND h, LPARAM lp) {
     return TRUE;
 }
 
+// ---------------- popup menus (TrackPopupMenu: class #32768) ----------------
+// A popup menu is not a modal window: 1C waits inside the menu loop. Its items are read from the HMENU
+// (MN_GETHMENU); an item is chosen with MN_SELECTITEM + MN_DBLCLK, the same as a click on it.
+#define MCP_MN_GETHMENU 0x01E1
+#define MCP_MN_SELECTITEM 0x01E5
+#define MCP_MN_DBLCLK 0x01F1
+
+static BOOL CALLBACK FindMenuWnd(HWND h, LPARAM lp) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if(pid != GetCurrentProcessId() || !IsWindowVisible(h)) return TRUE;
+    char cls[16];
+    if(GetClassNameA(h, cls, sizeof(cls)) && !strcmp(cls, "#32768")) { *(HWND*)lp = h; return FALSE; }
+    return TRUE;
+}
+
+static HWND OpenPopupMenu() {
+    HWND h = NULL;
+    EnumWindows(FindMenuWnd, (LPARAM)&h);
+    return h;
+}
+
+static HMENU PopupMenuHandle(HWND w) {
+    DWORD r = 0;
+    if(!SendMessageTimeoutW(w, MCP_MN_GETHMENU, 0, 0, SMTO_ABORTIFHUNG, 1000, &r)) return NULL;
+    return IsMenu((HMENU)r) ? (HMENU)r : NULL;
+}
+
+static std::wstring MenuItemText(HMENU m, int i) {
+    wchar_t buf[512];
+    buf[0] = 0;
+    if(GetMenuStringW(m, i, buf, 511, MF_BYPOSITION) <= 0) buf[0] = 0;
+    if(!buf[0]) {  // owner-drawn (FormEx menus): the item data points to the item text, cp1251
+        MENUITEMINFOW mi;
+        memset(&mi, 0, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        mi.fMask = MIIM_DATA | MIIM_TYPE;
+        if(GetMenuItemInfoW(m, i, TRUE, &mi) && (mi.fType & MFT_OWNERDRAW) && mi.dwItemData &&
+           !IsBadReadPtr((const void*)mi.dwItemData, 1)) {
+            const unsigned char* p = (const unsigned char*)mi.dwItemData;
+            char a[512];
+            int n = 0;
+            while(n < 511 && !IsBadReadPtr(p + n, 1) && p[n]) { if(p[n] < 9) { n = 0; break; } a[n] = (char)p[n]; n++; }
+            a[n] = 0;
+            if(n) buf[MultiByteToWideChar(1251, 0, a, n, buf, 511)] = 0;
+        }
+    }
+    std::wstring t = buf;
+    size_t tab = t.find(L'\t');
+    if(tab != std::wstring::npos) t = t.substr(0, tab);
+    return t;
+}
+
+static JVal MenuInfo(HWND w) {
+    JVal d = JVal::object();
+    char hb[16];
+    sprintf(hb, "0x%08X", (unsigned)(DWORD)w);
+    d.set("hwnd", JVal::string(hb));
+    HMENU m = PopupMenuHandle(w);
+    JVal items = JVal::array();
+    if(m) {
+        int n = GetMenuItemCount(m);
+        for(int i = 0; i < n; i++) {
+            MENUITEMINFOW mi;
+            memset(&mi, 0, sizeof(mi));
+            mi.cbSize = sizeof(mi);
+            mi.fMask = MIIM_TYPE | MIIM_STATE | MIIM_SUBMENU;
+            if(!GetMenuItemInfoW(m, i, TRUE, &mi)) continue;
+            JVal it = JVal::object();
+            it.set("n", JVal::number(i + 1));
+            if(mi.fType & MFT_SEPARATOR) { it.set("separator", JVal::boolean(true)); items.push(it); continue; }
+            std::wstring t = MenuItemText(m, i);
+            it.set("text", JVal::string(WideToUtf8(t.c_str(), (int)t.size())));
+            if(mi.fState & MFS_DISABLED) it.set("disabled", JVal::boolean(true));
+            if(mi.fState & MFS_CHECKED) it.set("checked", JVal::boolean(true));
+            if(mi.fState & MFS_HILITE) it.set("selected", JVal::boolean(true));
+            if(mi.hSubMenu) it.set("submenu", JVal::boolean(true));
+            if(mi.fType & MFT_OWNERDRAW) it.set("ownerdraw", JVal::boolean(true));
+            items.push(it);
+        }
+    }
+    d.set("items", items);
+    d.set("hint", JVal::string("Открыто всплывающее меню: 1С ждёт выбора. Выберите пункт dialog_button(button=\"текст пункта\" "
+                               "или его номер n), закрыть меню - button=\"Esc\"."));
+    return d;
+}
+
 std::string McpServer::ToolScreen(const JVal& args) {
     JVal r = JVal::object();
     std::string hs = args.get("hwnd").asStr();
@@ -1286,6 +1375,8 @@ std::string McpServer::ToolScreen(const JVal& args) {
     ctx.main = m_cfg.mainWnd;
     EnumWindows(EnumTop, (LPARAM)&ctx);
     r.set("windows", list);
+    HWND pm = OpenPopupMenu();
+    if(pm) r.set("popup_menu", MenuInfo(pm));
     bool modal = IsModal();
     r.set("modal", JVal::boolean(modal));
     if(modal) {
@@ -1367,9 +1458,62 @@ static void FoldHomoglyphs(std::wstring& s) {
             if(s[i] == cyr[k]) { s[i] = lat[k]; break; }
 }
 
+static std::string ChooseMenuItem(HWND w, const JVal& arg, bool& isError) {
+    HMENU m = PopupMenuHandle(w);
+    if(!m) { isError = true; return "не удалось прочитать пункты меню"; }
+    int n = GetMenuItemCount(m), idx = -1;
+    std::wstring want = Utf8ToWide(arg.isNum() ? "" : arg.asStr());
+    if(arg.isNum()) idx = (int)arg.asNum() - 1;
+    else if(!want.empty() && want.find_first_not_of(L"0123456789") == std::wstring::npos) idx = _wtoi(want.c_str()) - 1;
+    if(want == L"Esc" || want == L"esc" || want == L"close") {
+        PostMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
+        PostMessageW(w, WM_KEYUP, VK_ESCAPE, 0);
+        return "меню закрыто (Esc)";
+    }
+    std::string seen;
+    if(idx < 0) {
+        StripAmp(want);
+        while(!want.empty() && want[0] == L' ') want.erase(0, 1);
+        if(!want.empty()) CharLowerBuffW(&want[0], (DWORD)want.size());
+        FoldHomoglyphs(want);
+        int partial = -1;
+        for(int i = 0; i < n; i++) {
+            std::wstring t = MenuItemText(m, i);
+            if(t.empty()) continue;
+            if(!seen.empty()) seen += " | ";
+            seen += WideToUtf8(t.c_str(), (int)t.size());
+            StripAmp(t);
+            CharLowerBuffW(&t[0], (DWORD)t.size());
+            FoldHomoglyphs(t);
+            size_t a = t.find_first_not_of(L" -");
+            std::wstring core = a == std::wstring::npos ? t : t.substr(a);
+            if(t == want || core == want) { idx = i; break; }
+            if(partial < 0 && !want.empty() && t.find(want) != std::wstring::npos) partial = i;
+        }
+        if(idx < 0) idx = partial;
+    }
+    if(idx < 0 || idx >= n) { isError = true; return "пункт меню не найден. Пункты: " + seen; }
+    UINT st = GetMenuState(m, idx, MF_BYPOSITION);
+    std::wstring t = MenuItemText(m, idx);
+    std::string tu = WideToUtf8(t.c_str(), (int)t.size());
+    if(st & (MF_DISABLED | MF_GRAYED)) { isError = true; return "пункт \"" + tu + "\" недоступен"; }
+    if(st & MF_SEPARATOR) { isError = true; return "это разделитель, а не пункт"; }
+    SendMessageTimeoutW(w, MCP_MN_SELECTITEM, idx, 0, SMTO_ABORTIFHUNG, 1000, NULL);
+    PostMessageW(w, MCP_MN_DBLCLK, idx, 0);
+    Sleep(300);
+    bool gone = !IsWindow(w) || !IsWindowVisible(w);
+    return "выбран пункт меню \"" + tu + "\"" + (gone ? "; меню закрылось - 1С выполняет выбранное, результат задачи: get_task"
+                                                      : "; меню ещё открыто (подменю?) - посмотрите screen");
+}
+
 std::string McpServer::ToolDialogButton(const JVal& args, bool& isError) {
     HWND dlg = NULL;
     std::string hs = args.get("hwnd").asStr();
+    {   // an open popup menu wins: that is what 1C waits for
+        HWND pm = OpenPopupMenu();
+        if(pm && (hs.empty() || (HWND)(DWORD)strtoul(hs.c_str(), NULL, 0) == pm))
+            return ChooseMenuItem(pm, args.get("button"), isError);
+    }
     if(!hs.empty())
         dlg = (HWND)(DWORD)strtoul(hs.c_str(), NULL, 0);
     else if(m_cfg.mainWnd) {

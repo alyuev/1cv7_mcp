@@ -930,6 +930,11 @@ bool McpPressButton(const McpForm& f, const std::string& button, std::string& er
     int hl = McpFlash(hit->wnd, MCP_HL_ACTION, 1800);
     // BM_CLICK = mouse down/up on the button: 1C sees a real click (a checkbox toggles too)
     // and runs the formula right here, inside this call
+    {   // the cursor goes onto the button like a user's: menus/lists that 1C shows "at the mouse" appear here,
+        // not where the user's cursor happened to be (e.g. in the AI window)
+        RECT br;
+        if(GetWindowRect(hit->wnd, &br)) SetCursorPos((br.left + br.right) / 2, (br.top + br.bottom) / 2);
+    }
     if(afx)  // not a Windows button: notify the dialog the way a button does, 1C runs the formula
         SendMessage(GetParent(hit->wnd), WM_COMMAND, MAKEWPARAM(hit->id, BN_CLICKED), (LPARAM)hit->wnd);
     else
