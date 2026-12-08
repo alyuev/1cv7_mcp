@@ -12,6 +12,7 @@
 #include "resource.h"
 #include <process.h>
 #include <richedit.h>
+#include <commctrl.h>
 #include <vector>
 
 extern HINSTANCE g_hInstDll;
@@ -429,7 +430,8 @@ static void PutRich(const CString& text) {
 
 struct AskBox;
 static void ClearAskBoxes();
-static void AppendU(const CString& who, const CString& text) {
+// agentU (UTF-8): who answered - a tooltip on the word "AI" of the header
+static void AppendU(const CString& who, const CString& text, const CString& agentU = CString()) {
     if(!g_hist) return;
     CString t = text;
     t.Replace("\r\n", "\n");
@@ -440,6 +442,17 @@ static void AppendU(const CString& who, const CString& text) {
         ClearAskBoxes();
     }
     if(GetWindowTextLength(g_hist) > 0) Put("\r\n\r\n", 0);  // every message is a separate paragraph
+    if(!who.IsEmpty() && !agentU.IsEmpty()) {
+        LONG e = HistEnd();
+        CHARRANGE cr = {e, e};  // where Put really inserts (the end is clamped like there)
+        SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
+        SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);
+        ChatLink l;
+        l.from = cr.cpMin;
+        l.to = l.from + 2;  // "AI"
+        l.id = "#agent:" + agentU;
+        g_links.push_back(l);
+    }
     if(!who.IsEmpty()) Put(who + ": ", 1);
     PutRich(t);
     SendMessage(g_hist, WM_VSCROLL, SB_BOTTOM, 0);
@@ -506,7 +519,10 @@ static std::string JsonEsc(const char* s) {
 
 static void RefillDialogs();
 
-static void SaveRec(const char* kind, const CString& headU, const CString& textU, const CString& id = CString()) {
+static const CString g_noStr;  // VC6 can't parse two "= CString()" defaults in one declaration
+
+static void SaveRec(const char* kind, const CString& headU, const CString& textU, const CString& id = g_noStr,
+                    const CString& agentU = g_noStr) {
     bool fresh = g_dlgFile.IsEmpty();
     if(fresh) {
         CString d = DialogDir();
@@ -518,7 +534,7 @@ static void SaveRec(const char* kind, const CString& headU, const CString& textU
     FILE* f = fopen(g_dlgFile, "ab");
     if(!f) return;
     std::string ln = std::string("{\"k\":\"") + kind + "\",\"h\":\"" + JsonEsc(headU) + "\",\"t\":\"" + JsonEsc(textU) +
-                     "\",\"id\":\"" + JsonEsc(id) + "\"}\n";
+                     "\",\"id\":\"" + JsonEsc(id) + "\"" + (agentU.IsEmpty() ? std::string() : ",\"a\":\"" + JsonEsc(agentU) + "\"") + "}\n";
     fwrite(ln.data(), 1, ln.size(), f);
     fclose(f);
     if(fresh) RefillDialogs();
@@ -603,7 +619,7 @@ static void RefillDialogs() {
     SendMessage(g_dlg, CB_SETCURSEL, sel, 0);
 }
 
-static void AppendU(const CString& who, const CString& text);
+static void AppendU(const CString& who, const CString& text, const CString& agentU);
 static void PutRating(const CString& askId);
 static void DisableChoices(const CString& askU);
 static void PutChoices(const CString& ctxU, const std::vector<CString>& ch);
@@ -664,7 +680,7 @@ static void OpenDialog(const CString& path) {
             }
             else if(k == "att") InsertAttachment(v.get("id").asStr().c_str(), h, CString(Utf8ToCp1251(v.get("t").asStr()).c_str()));
             else {
-                AppendU(h, t);
+                AppendU(h, t, CString(v.get("a").asStr().c_str()));
                 PutChoices(t, pend);
                 pend.clear();
                 if(k == "done") PutRating(v.get("id").asStr().c_str());
@@ -871,7 +887,7 @@ static void InsertAttachment(const CString& askId, const CString& titleU, const 
     InvalidateRect(g_hist, NULL, FALSE);
 }
 
-static void SaveRec(const char* kind, const CString& headU, const CString& textU, const CString& id);
+static void SaveRec(const char* kind, const CString& headU, const CString& textU, const CString& id, const CString& agentU);
 
 static void PopupNote(const char* text) {
     HMENU m = CreatePopupMenu();
@@ -1169,7 +1185,77 @@ static void PaintAskBoxes(HWND h) {
     ReleaseDC(h, dc);
 }
 
+// the "AI" header of an answer under the mouse: index of its "#agent:" link or -1
+static int AgentAt(HWND h, POINT p) {
+    for(size_t i = 0; i < g_links.size(); i++) {
+        if(g_links[i].id.Left(7) != "#agent:") continue;
+        POINTL a, b;
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&a, g_links[i].from);
+        SendMessage(h, EM_POSFROMCHAR, (WPARAM)&b, g_links[i].to);
+        if(b.y != a.y) b.x = a.x + 20;
+        if(p.x >= a.x && p.x < b.x && p.y >= a.y && p.y < a.y + 18) return (int)i;
+    }
+    return -1;
+}
+
+#define TIP_TIMER 0x7A1
+static HWND g_tip = NULL;
+static int g_tipOn = -1;
+
+static void HideAgentTip(HWND h) {
+    if(g_tipOn < 0) return;
+    g_tipOn = -1;
+    KillTimer(h, TIP_TIMER);
+    TOOLINFOA ti;
+    memset(&ti, 0, sizeof(ti));
+    ti.cbSize = sizeof(ti);
+    ti.hwnd = h;
+    ti.uId = 1;
+    if(g_tip) SendMessage(g_tip, TTM_TRACKACTIVATE, FALSE, (LPARAM)&ti);
+}
+
+static void AgentTip(HWND h) {  // on mouse move and by the timer: show/hide "Answered by ..."
+    POINT p;
+    GetCursorPos(&p);
+    POINT c = p;
+    ScreenToClient(h, &c);
+    RECT cr;
+    GetClientRect(h, &cr);
+    int i = PtInRect(&cr, c) ? AgentAt(h, c) : -1;
+    if(i == g_tipOn) return;
+    HideAgentTip(h);
+    if(i < 0) return;
+    TOOLINFOA ti;
+    memset(&ti, 0, sizeof(ti));
+    ti.cbSize = sizeof(ti);
+    ti.hwnd = h;
+    ti.uId = 1;
+    if(!g_tip || !IsWindow(g_tip)) {
+        g_tip = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                                0, 0, 0, 0, h, NULL, g_hInstDll, NULL);
+        if(!g_tip) return;
+        ti.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+        ti.lpszText = "";
+        SendMessage(g_tip, TTM_ADDTOOLA, 0, (LPARAM)&ti);
+        SendMessage(g_tip, TTM_SETMAXTIPWIDTH, 0, 500);
+    }
+    static CString txt;
+    txt = CString(McpTr("Ответил агент: ", "Answered by: ", "Отговори агент: ")) +
+          Utf8ToCp1251((LPCSTR)g_links[i].id.Mid(7)).c_str();
+    ti.lpszText = (LPSTR)(LPCSTR)txt;
+    SendMessage(g_tip, TTM_UPDATETIPTEXTA, 0, (LPARAM)&ti);
+    SendMessage(g_tip, TTM_TRACKPOSITION, 0, MAKELPARAM(p.x + 12, p.y + 18));
+    SendMessage(g_tip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&ti);
+    g_tipOn = i;
+    SetTimer(h, TIP_TIMER, 200, NULL);  // hides it when the mouse leaves the window
+}
+
 static LRESULT CALLBACK HistProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_MOUSEMOVE) AgentTip(h);
+    if(msg == WM_TIMER && wp == TIP_TIMER) {
+        AgentTip(h);
+        return 0;
+    }
     if(msg == WM_PAINT) {
         LRESULT r = CallWindowProc(g_histProc, h, msg, wp, lp);
         PaintAskBoxes(h);
@@ -1508,9 +1594,11 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         chJoined += (chJoined.IsEmpty() ? "" : "\n") + c;
                     }
                 if(!ch.empty()) SaveRec("ch", whoU, chJoined);
-                AppendU(whoU, textU);
+                CString agentU = v.get("agent").asStr().c_str();
+                AppendU(whoU, textU, agentU);
                 PutChoices(textU, ch);
-                SaveRec(kind == "done" ? "done" : "ans", whoU, textU, kind == "done" ? CString(v.get("id").asStr().c_str()) : CString());
+                SaveRec(kind == "done" ? "done" : "ans", whoU, textU, kind == "done" ? CString(v.get("id").asStr().c_str()) : CString(),
+                        agentU);
                 if(kind == "done") {
                     PutRating(v.get("id").asStr().c_str());
                     SetWaiting(false);
