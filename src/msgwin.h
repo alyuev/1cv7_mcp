@@ -17,4 +17,11 @@ void* McpMsgDoc();
 // one line (CP1251) with the marker of its kind (MCP_REP_*); dropped when there is no window to show it in
 void McpMsgWrite(const CString& cp1251, int kind);
 
+// the AI window docked in a bar of its own (any side or floating, like the message window): the chat window
+// becomes a child of the bar; show=FALSE hides the bar
+BOOL McpAiDockShow(HWND chat, const CString& title, BOOL show);
+BOOL McpAiDockVisible();
+// the message document behind that bar (read_messages must skip it)
+void* McpAiDockDoc();
+
 #endif

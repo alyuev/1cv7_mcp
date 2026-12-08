@@ -9,6 +9,7 @@
 #include "json.h"
 #include "mcp_broker.h"
 #include "forms.h"
+#include "msgwin.h"
 #include "resource.h"
 #include <process.h>
 #include <richedit.h>
@@ -39,6 +40,7 @@ enum { ID_HIST = 101, ID_INPUT = 102, ID_SEND = 103, ID_STATE = 104, ID_DLG = 10
 
 static HWND g_rcv = NULL, g_win = NULL, g_hist = NULL, g_input = NULL, g_send = NULL, g_state = NULL, g_dlg = NULL, g_new = NULL;
 CString McpSettingsPath();
+static bool Docked();
 static HFONT g_font = NULL;
 static WNDPROC g_inputProc = NULL, g_histProc = NULL;
 static bool g_waiting = false;  // a request is out, no "done" yet
@@ -761,7 +763,7 @@ static void Layout() {
     if(!g_win) return;
     RECT rc;
     GetClientRect(g_win, &rc);
-    int w = rc.right, h = rc.bottom, m = 8, inH = 54, bw = 92, st = 18, top = 24;
+    int w = rc.right, h = rc.bottom, m = Docked() ? 6 : 8, inH = 54, bw = 92, st = 18, top = 24;
     MoveWindow(g_dlg, m, m, w - bw - 3 * m, 300, TRUE);
     MoveWindow(g_new, w - bw - m, m - 1, bw, top, TRUE);
     MoveWindow(g_hist, m, top + 2 * m, w - 2 * m, h - inH - st - 5 * m - top, TRUE);
@@ -1392,7 +1394,8 @@ static LRESULT CALLBACK InputProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if(msg == WM_CHAR && (wp == '\r' || wp == '\n') && !(GetKeyState(VK_SHIFT) & 0x8000)) return 0;
     if(msg == WM_KEYDOWN && wp == VK_ESCAPE) {
-        ShowWindow(g_win, SW_HIDE);
+        if(Docked()) McpAiDockShow(g_win, CString(), FALSE);
+        else ShowWindow(g_win, SW_HIDE);
         return 0;
     }
     if(msg == WM_GETDLGCODE) return CallWindowProc(g_inputProc, h, msg, wp, lp) | DLGC_WANTALLKEYS;
@@ -1697,9 +1700,14 @@ static void Create() {
     Layout();
 }
 
+static bool Docked() { return g_win && (GetWindowLong(g_win, GWL_STYLE) & WS_CHILD) != 0; }
+
 void McpChatShow() {
     if(!g_win) Create();
     if(!g_win) return;
+    if(Docked() || GetPrivateProfileIntA("Chat", "Dock", 1, McpSettingsPath()) == 1) {  // trial: docked by default
+        if(McpAiDockShow(g_win, CString("AI - ") + McpBrokerBaseTitle(), TRUE)) return;
+    }
     if(!IsWindowVisible(g_win)) {
         // top right of the main window, under the menu bar
         RECT mf, w;
@@ -1712,6 +1720,16 @@ void McpChatShow() {
 }
 
 void McpChatToggle() {
+    if(Docked()) {
+        HWND f = GetFocus();
+        if(McpAiDockVisible() && f && (f == g_win || IsChild(g_win, f))) {
+            McpAiDockShow(g_win, CString(), FALSE);
+            return;
+        }
+        McpChatShow();
+        SetFocus(g_input);
+        return;
+    }
     if(g_win && IsWindowVisible(g_win) && GetForegroundWindow() == g_win)
         ShowWindow(g_win, SW_HIDE);
     else {

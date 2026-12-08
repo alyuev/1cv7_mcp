@@ -85,16 +85,16 @@ static BOOL ParsePlace(const CString& s, MsgPlace& p) {
     return common.IntersectRect(&screen, &r) && common.Width() >= 40 && common.Height() >= 20;
 }
 
-static BOOL LoadPlace(MsgPlace& p) {
+static BOOL LoadPlace(MsgPlace& p, const char* section = "Window") {
     CString ini = McpSettingsPath();
     if(ini.IsEmpty()) return FALSE;
     char buf[200];
-    GetPrivateProfileStringA("Window", "Place", "", buf, sizeof(buf), ini);
+    GetPrivateProfileStringA(section, "Place", "", buf, sizeof(buf), ini);
     if(!buf[0]) return FALSE;
     return ParsePlace(buf, p);
 }
 
-static BOOL CurrentPlace(MsgPlace& p) {
+static BOOL BarPlace(CDockableWindow* g_win, MsgPlace& p) {  // (the parameter shadows the global on purpose)
     if(!g_win || !IsWindow(g_win->m_hWnd) || !g_win->IsWindowVisible()) return FALSE;
     CRect r;
     g_win->GetWindowRect(&r);
@@ -118,6 +118,8 @@ static BOOL CurrentPlace(MsgPlace& p) {
     p.rect = r;
     return TRUE;
 }
+
+static BOOL CurrentPlace(MsgPlace& p) { return BarPlace(g_win, p); }
 
 static void SavePlaceNow() {
     static CString lastSaved;
@@ -301,4 +303,192 @@ void McpMsgWrite(const CString& text, int kind) {
 
 void* McpMsgDoc() {
     return g_doc;
+}
+
+// ---------------- the AI window docked: our chat window (a plain Win32 window) inside a bar of its own.
+// The bar is built like the action window above (a message document gives it a view); the view stays hidden and
+// the chat window takes its place, so docking to any side, floating and the gripper come from 1C itself.
+static CDockableWindow* g_aiBar = NULL;
+static CMainMessageHandler* g_aiDoc = NULL;
+static HWND g_aiChild = NULL;
+static WNDPROC g_aiBarProc = NULL;
+
+static void FitAiChild(HWND bar) {
+    if(!g_aiChild || !IsWindow(bar)) return;
+    // the floating frame and its inner bar have no WS_CLIPCHILDREN: painting their background wiped our window
+    // (an empty grey frame until it was moved). Up to the floating frame only - the 1C main frame is left alone.
+    if(g_aiBar && g_aiBar->m_hWnd == bar && g_aiBar->IsFloating()) {
+        HWND top = g_aiBar->GetParentFrame() ? g_aiBar->GetParentFrame()->m_hWnd : NULL;
+        for(HWND p = GetParent(bar); p; p = GetParent(p)) {
+            LONG st = GetWindowLong(p, GWL_STYLE);
+            if(!(st & WS_CLIPCHILDREN)) SetWindowLong(p, GWL_STYLE, st | WS_CLIPCHILDREN);
+            if(p == top) break;
+        }
+    }
+    for(HWND c = GetWindow(bar, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))  // the bar's own view stays hidden
+        if(c != g_aiChild && IsWindowVisible(c)) ShowWindow(c, SW_HIDE);
+    RECT r;
+    GetClientRect(bar, &r);
+    bool floating = g_aiBar && g_aiBar->m_hWnd == bar && g_aiBar->IsFloating();
+    if(!floating) {  // the gripper: on the left in a top/bottom row, on top in a left/right column
+        int row = GetDlgCtrlID(GetParent(bar));
+        if(row == 0xE81B || row == 0xE81E) r.left += 16;
+        else r.top += 16;
+        InflateRect(&r, -2, -2);
+    }
+    if(r.right - r.left < 20 || r.bottom - r.top < 20) GetClientRect(bar, &r);
+    RECT old;
+    GetWindowRect(g_aiChild, &old);
+    MapWindowPoints(NULL, bar, (POINT*)&old, 2);
+    if(memcmp(&old, &r, sizeof(r)))
+        MoveWindow(g_aiChild, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
+}
+
+// the dock row was re-laid (our bar or a neighbour resized): 1C copies old pixels of the bars around, repaint them all
+static void RepaintDockRow(HWND bar) {
+    HWND row = GetParent(bar);
+    if(row) RedrawWindow(row, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+#define AI_REPAINT_TIMER 0xA1A1
+#define AI_REPAINT_TIMER2 0xA1A2
+
+static void AiRepaintSoon() {
+    if(g_aiBar && IsWindow(g_aiBar->m_hWnd)) SetTimer(g_aiBar->m_hWnd, AI_REPAINT_TIMER2, 60, NULL);
+}
+
+static void SaveAiPlace() {  // [Chat] Place, the same format as the action window's [Window] Place
+    static CString last;
+    MsgPlace p;
+    if(!BarPlace(g_aiBar, p) || !ParsePlace(PlaceString(p), p)) return;
+    CString s = PlaceString(p), ini = McpSettingsPath();
+    if(s == last || ini.IsEmpty()) return;
+    WritePrivateProfileStringA("Chat", "Place", s, ini);
+    last = s;
+}
+
+static void AiRepaintSoon();
+static WNDPROC g_aiFrameProc = NULL;
+static HWND g_aiFrame = NULL;
+
+static LRESULT CALLBACK AiFrameProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {  // the floating frame: moves are saved
+    WNDPROC old = g_aiFrameProc;
+    if(msg == WM_NCDESTROY) {
+        SetWindowLong(h, GWL_WNDPROC, (LONG)old);
+        g_aiFrameProc = NULL;
+        g_aiFrame = NULL;
+    } else if(msg == WM_EXITSIZEMOVE)
+        SaveAiPlace();
+    LRESULT r = CallWindowProc(old, h, msg, wp, lp);
+    if((msg == WM_SHOWWINDOW && wp) || msg == WM_SIZE) AiRepaintSoon();  // shown/resized after we painted: again
+    return r;
+}
+
+static void HookAiFrame() {
+    if(!g_aiBar || !IsWindow(g_aiBar->m_hWnd) || !g_aiBar->IsFloating()) return;
+    CWnd* fr = g_aiBar->GetParentFrame();
+    if(!fr || fr->m_hWnd == g_aiFrame) return;
+    g_aiFrame = fr->m_hWnd;
+    g_aiFrameProc = (WNDPROC)SetWindowLong(g_aiFrame, GWL_WNDPROC, (LONG)AiFrameProc);
+}
+
+static LRESULT CALLBACK AiBarProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    WNDPROC old = g_aiBarProc;
+    if(msg == WM_DESTROY) SaveAiPlace();  // 1C closes
+    if(msg == WM_NCDESTROY) {
+        SetWindowLong(h, GWL_WNDPROC, (LONG)old);
+        g_aiBarProc = NULL;
+        if(g_aiChild && IsWindow(g_aiChild)) {  // 1C closes: give the chat window back, hidden
+            ShowWindow(g_aiChild, SW_HIDE);
+            SetParent(g_aiChild, NULL);
+        }
+        g_aiBar = NULL;
+        g_aiDoc = NULL;
+        return CallWindowProc(old, h, msg, wp, lp);
+    }
+    if(msg == WM_TIMER && (wp == AI_REPAINT_TIMER || wp == AI_REPAINT_TIMER2)) {  // 1C has finished moving the bars
+        KillTimer(h, wp);
+        // just floated: 1C shows the new frame after this and paints it empty - one more pass a little later
+        if(wp == AI_REPAINT_TIMER && g_aiBar && g_aiBar->IsFloating()) SetTimer(h, AI_REPAINT_TIMER2, 300, NULL);
+        FitAiChild(h);
+        HookAiFrame();
+        SaveAiPlace();
+        RepaintDockRow(h);
+        if(g_aiChild) RedrawWindow(g_aiChild, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        return 0;
+    }
+    LRESULT r = CallWindowProc(old, h, msg, wp, lp);
+    if(msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED || msg == WM_SHOWWINDOW) {
+        FitAiChild(h);
+        // painting now is lost: 1C still moves the bars and copies their old pixels over ours (seen docked at the bottom)
+        SetTimer(h, AI_REPAINT_TIMER, 60, NULL);
+    }
+    return r;
+}
+
+BOOL McpAiDockVisible() { return g_aiBar && IsWindow(g_aiBar->m_hWnd) && g_aiBar->IsWindowVisible(); }
+
+void* McpAiDockDoc() { return g_aiDoc; }
+
+BOOL McpAiDockShow(HWND chat, const CString& title, BOOL show) {
+    CMDIFrameWnd* mf = GetMainFrame();
+    if(!mf) return FALSE;
+    if(g_aiBar && IsWindow(g_aiBar->m_hWnd)) {
+        mf->ShowControlBar(g_aiBar, show, FALSE);
+        if(show) {
+            FitAiChild(g_aiBar->m_hWnd);
+            SetTimer(g_aiBar->m_hWnd, AI_REPAINT_TIMER, 150, NULL);  // a floating frame is shown after this
+        }
+        return TRUE;
+    }
+    if(!show) return TRUE;
+    CTemplate7* t = CTemplate7::FromID(0xD1);
+    if(!t) return FALSE;
+    g_aiDoc = (CMainMessageHandler*)t->CreateNewDocument();
+    if(!g_aiDoc) return FALSE;
+    CDockableWindow* w = new CDockableWindow(0xD1, 0xD0, g_aiDoc);
+    DWORD style = WS_CHILDWINDOW | WS_OVERLAPPED | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | 0x8214;
+    CRect rect(0, 0, 440, 420);
+    CCreateContext ctx;
+    ctx.m_pCurrentFrame = NULL;
+    ctx.m_pCurrentDoc = g_aiDoc;
+    ctx.m_pNewViewClass = t->GetViewClass();
+    ctx.m_pNewDocTemplate = t;
+    if(!w->Create(NULL, title, 0xF0D3, style, 0, rect, mf, &ctx)) {
+        delete w;
+        g_aiDoc = NULL;
+        return FALSE;
+    }
+    w->data[11] = 0x0F31;
+    w->data[34] = 0;
+    w->data[35] = 0;
+    MsgPlace pl;
+    BOOL have = LoadPlace(pl, "Chat");
+    w->data[0] = have ? pl.w : 440;  // docked width/height
+    w->data[1] = have ? pl.h : 300;
+    w->data[4] = w->data[6] = have ? pl.fw : 440;  // floating size
+    w->data[5] = w->data[7] = have ? pl.fh : 420;
+    w->EnableDocking(CBRS_ALIGN_ANY);
+    mf->AddControlBar(w);
+    CRect mr;
+    mf->GetWindowRect(&mr);
+    if(have && pl.floating)
+        ((SECMDIFrameWnd*)mf)->FloatControlBar(w, CPoint(pl.rect.left, pl.rect.top), CBRS_ALIGN_TOP);
+    else if(have)
+        mf->DockControlBar(w, pl.dockId, pl.rect);
+    else
+        mf->DockControlBar(w, 0xE81D, CRect(mr.right - 440, mr.top + 100, mr.right, mr.bottom - 100));  // right side
+    g_aiBar = w;
+    g_aiChild = chat;
+    SetWindowLong(chat, GWL_STYLE, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS);
+    SetWindowLong(chat, GWL_EXSTYLE, 0);
+    SetParent(chat, w->m_hWnd);
+    g_aiBarProc = (WNDPROC)SetWindowLong(w->m_hWnd, GWL_WNDPROC, (LONG)AiBarProc);
+    mf->ShowControlBar(w, TRUE, FALSE);
+    mf->RecalcLayout();
+    FitAiChild(w->m_hWnd);
+    HookAiFrame();
+    // opened floating: the frame was shown before our window procedure was in place - paint once it settles
+    SetTimer(w->m_hWnd, AI_REPAINT_TIMER, 150, NULL);
+    return TRUE;
 }

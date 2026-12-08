@@ -86,7 +86,7 @@ static BOOL CALLBACK FindMsgView(HWND h, LPARAM lp) {
     CWnd* w = CWnd::FromHandlePermanent(h);
     if(w && w->IsKindOf(RUNTIME_CLASS(CView))) {
         CDocument* d = ((CView*)w)->GetDocument();
-        if(d && d != (CDocument*)McpMsgDoc() && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler")) {
+        if(d && d != (CDocument*)McpMsgDoc() && d != (CDocument*)McpAiDockDoc() && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler")) {
             *(CDocument**)lp = d;
             return FALSE;
         }
@@ -113,7 +113,7 @@ static CTextDocument* MsgDoc() {
                 CDocument* d = t->GetNextDoc(dp);
                 // several message documents (the standard window, FormEx "ќкно—ообщений" that the configuration may
                 // print into, empty hidden ones): take the one with text, the longest
-                if(d && d != own && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler") &&
+                if(d && d != own && d != (CDocument*)McpAiDockDoc() && !strcmp(d->GetRuntimeClass()->m_lpszClassName, "CMainMessageHandler") &&
                    (!found || ((CTextDocument*)d)->GetLineCount() > ((CTextDocument*)found)->GetLineCount()))
                     found = d;
             }
