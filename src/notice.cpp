@@ -435,9 +435,9 @@ void McpNoticeEnd() {
 }
 
 bool McpAnimOk() {
-    // Animate: 0 off, 1 on except in a remote (terminal) session - every frame goes the wire there, 2 on everywhere
+    // Animate: 0 off, 1 on everywhere (default; checked over a terminal too), 2 on except in a remote session
     int a = GetPrivateProfileIntA("Chat", "Animate", 1, McpSettingsPath());
-    if(a == 1 && GetSystemMetrics(0x1000 /* SM_REMOTESESSION */)) return false;
+    if(a == 2 && GetSystemMetrics(0x1000 /* SM_REMOTESESSION */)) return false;
     return a != 0;
 }
 

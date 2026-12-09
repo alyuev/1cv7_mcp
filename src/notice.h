@@ -28,7 +28,7 @@ bool McpNoticeConfirmExit(const McpExitTexts& t);
 void McpNoticeExitDone();  // the code ran and 1C is still here (no exit after all): hide the card
 void McpNoticeStop();  // the server stops: hide everything
 bool McpBadgeRect(RECT& r);  // screen rectangle of the badge while it is shown
-bool McpAnimOk();  // animations are on: not in a remote (terminal) session, setting [Chat] Animate=1
+bool McpAnimOk();  // animations are on: setting [Chat] Animate (0 off, 1 everywhere - default, 2 not in a remote session)
 // a ghost picture moves and resizes from one screen rectangle to another (snap: a picture of the window, NULL: a
 // plain window outline); blocks the main thread for ms. Does nothing when McpAnimOk() is false.
 // style 0: a window outline (or the picture snap), 1: a translucent orange spot (points where to look)
