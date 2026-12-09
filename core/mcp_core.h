@@ -49,7 +49,9 @@ struct McpConfig {
     std::string computer;   // computer name
     unsigned long pid;      // process id of this 1cv7.exe (the 1C session)
     std::string productName;  // how the users call the program (UTF-8): the agent says it, never the platform name
-    McpConfig() : bindAddr("127.0.0.1"), port(8777), portFallback(0), mainWnd(NULL), allowCode(true), pid(0) {}
+    bool listen;            // open the local port for agents on this computer; false: no port and no token, only the
+                            // MCP broker calls the server (in-process, HandleRpc)
+    McpConfig() : bindAddr("127.0.0.1"), port(8777), portFallback(0), mainWnd(NULL), allowCode(true), pid(0), listen(true) {}
 };
 
 // who sends a request: the MCP session (header Mcp-Session-Id) and the peer address

@@ -1133,6 +1133,7 @@ void McpLoadSettings(McpSettings& s) {
     s.banner = TRUE;
     s.bannerMenu = TRUE;
     s.confirmExit = TRUE;
+    s.listen = TRUE;
     CString p = McpSettingsPath();
     if(p.IsEmpty()) return;
     char buf[512];
@@ -1153,6 +1154,7 @@ void McpLoadSettings(McpSettings& s) {
     s.banner = GetPrivateProfileIntA("Server", "Banner", 1, p) != 0;
     s.bannerMenu = GetPrivateProfileIntA("Server", "BannerInMenu", 1, p) != 0;
     s.confirmExit = GetPrivateProfileIntA("Server", "ConfirmExit", 1, p) != 0;
+    s.listen = GetPrivateProfileIntA("Server", "Listen", 1, p) != 0;
     GetPrivateProfileStringA("Server", "Product", "", buf, sizeof(buf), p);
     s.product = buf;
     s.product.TrimLeft();
@@ -1188,6 +1190,7 @@ BOOL McpSaveSettings(const McpSettings& s) {
            WritePrivateProfileStringA("Server", "BannerInMenu", s.bannerMenu ? "1" : "0", p) &&
            WritePrivateProfileStringA("Server", "Product", s.product.IsEmpty() ? NULL : (LPCSTR)s.product, p) &&
            WritePrivateProfileStringA("Server", "ConfirmExit", s.confirmExit ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Server", "Listen", s.listen ? "1" : "0", p) &&
            (McpApplyActionWindow(s.actionWindow), 1);
 }
 
@@ -1293,13 +1296,10 @@ BOOL McpServerSetLogPath(const CString& path, BOOL save) {
 }
 
 // "1c-<folder of the infobase>": one MCP server entry per base, so that the agent tells them apart
-CString McpServerName() {
+// latin letters/digits and '-' only (Cyrillic transliterated): MCP server names, base IDs on the broker
+static CString LatinId(const CString& last) {
     static const char* tr[32] = {"a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p",
                                  "r", "s", "t", "u", "f", "h", "c", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya"};
-    CString dir = BaseDir();
-    while(dir.Right(1) == "\\") dir = dir.Left(dir.GetLength() - 1);
-    int p = dir.ReverseFind('\\');
-    CString last = p >= 0 ? dir.Mid(p + 1) : dir;
     CString name;
     for(int i = 0; i < last.GetLength(); i++) {
         unsigned char ch = (unsigned char)last[i];
@@ -1312,11 +1312,20 @@ CString McpServerName() {
     }
     name.TrimLeft("-");
     name.TrimRight("-");
+    while(name.Find("--") >= 0) name.Replace("--", "-");
+    return name;
+}
+
+CString McpServerName() {
+    CString dir = BaseDir();
+    while(dir.Right(1) == "\\") dir = dir.Left(dir.GetLength() - 1);
+    int p = dir.ReverseFind('\\');
+    CString name = LatinId(p >= 0 ? dir.Mid(p + 1) : dir);
     return name.IsEmpty() ? CString("1c") : "1c-" + name;
 }
 
 BOOL McpServerStart(const McpSettings& s, CString& err) {
-    err = McpTokenProblem(s.token);
+    err = s.listen ? McpTokenProblem(s.token) : CString();  // no port - no token to check
     if(!err.IsEmpty()) return FALSE;
     McpConfig cfg;
     cfg.port = s.port > 0 ? s.port : 8777;
@@ -1326,6 +1335,7 @@ BOOL McpServerStart(const McpSettings& s, CString& err) {
     cfg.allowCode = s.allowCode != 0;
     cfg.language = (LPCSTR)McpLanguage(s);
     cfg.productName = Cp1251ToUtf8((LPCSTR)McpProduct(s));
+    cfg.listen = s.listen != 0;
 
     CWnd* mainWnd = AfxGetMainWnd();
     cfg.mainWnd = mainWnd ? mainWnd->m_hWnd : NULL;
@@ -1368,7 +1378,8 @@ BOOL McpServerStart(const McpSettings& s, CString& err) {
         return FALSE;
     }
     int port = g_server->Port();
-    g_url.Format("http://%s:%d/mcp", cfg.bindAddr.c_str(), port);
+    if(cfg.listen) g_url.Format("http://%s:%d/mcp", cfg.bindAddr.c_str(), port);
+    else g_url.Empty();  // no local entry: Адрес() is empty
     g_run = s;
     g_run.port = port;
     g_run.addr = cfg.bindAddr.c_str();
@@ -1519,6 +1530,7 @@ CString McpBrokerApply() {
     }
     if(!McpServerRunning()) return McpTr("MCP-сервер остановлен", "the MCP server is stopped", "MCP сървърът е спрян");
     g_brokerDerived = McpBrokerIsCopy(b) != 0;
+    std::string parentKey = g_brokerDerived ? std::string((LPCSTR)b.key) : std::string();
     McpBrokerEffective(b);  // a copy of the base: its own key, derived from the key and its folder
     McpBrokerConfig c;
     c.url = (LPCSTR)b.url;
@@ -1526,16 +1538,86 @@ CString McpBrokerApply() {
     c.code = (LPCSTR)b.code;
     c.name = (LPCSTR)b.name;
     c.title = Cp1251ToUtf8((LPCSTR)EvalString("Метаданные.Синоним"));
-    char cn[MAX_COMPUTERNAME_LENGTH + 2] = "";
-    DWORD cl = sizeof(cn);
-    GetComputerNameA(cn, &cl);
-    c.computer = Cp1251ToUtf8(cn);
+    {   // the full DNS name (SRV.domain.local) tells apart computers of different domains; else the NetBIOS name
+        char fq[300] = "";
+        DWORD fl = sizeof(fq);
+        typedef BOOL(WINAPI * GetCnEx)(int, LPSTR, LPDWORD);  // not in the VC6 headers; 3 = ComputerNameDnsFullyQualified
+        GetCnEx gx = (GetCnEx)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetComputerNameExA");
+        if(!gx || !gx(3, fq, &fl) || !fq[0]) {
+            fl = sizeof(fq);
+            GetComputerNameA(fq, &fl);
+        }
+        c.computer = Cp1251ToUtf8(fq);
+    }
+    {   // MachineGuid: unique per Windows installation (64-bit view: 1C is a 32-bit process)
+        HKEY hk;
+        if(RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0, KEY_READ | 0x0100 /*KEY_WOW64_64KEY*/, &hk) == ERROR_SUCCESS) {
+            char g[64] = "";
+            DWORD gl = sizeof(g), t = 0;
+            if(RegQueryValueExA(hk, "MachineGuid", NULL, &t, (LPBYTE)g, &gl) == ERROR_SUCCESS && t == REG_SZ) c.machineId = g;
+            RegCloseKey(hk);
+        }
+    }
     c.info = Cp1251ToUtf8((LPCSTR)("Каталог ИБ: " + BaseDir() + "; пользователь: " + EvalString("ИмяПользователя()")));
     c.version = MCP_VERSION;
     c.folder = Cp1251ToUtf8((LPCSTR)BaseDir());
+    c.user = Cp1251ToUtf8((LPCSTR)EvalString("ИмяПользователя()"));
+    c.parentKey = parentKey;
     if(!g_broker) g_broker = new McpBroker();
     if(!g_broker->Start(c, g_server)) return McpTr("неверный адрес брокера", "bad broker address", "грешен адрес на брокера");
     return CString();
+}
+
+CString McpUserName1C();
+
+// НастроитьБрокер(Адрес): the configuration passes the broker address shared by all users of the base (e.g. ИНИ()).
+// A user without broker settings gets them: on, this address, base ID <base folder>-<user> - the component sends the
+// registration request itself and the broker admin approves it. "Off" chosen by the user on the options page is kept;
+// the ID and key of a user who is registered already are not touched. Returns "" or what was not done.
+CString McpBrokerSetup(CString url) {
+    url.TrimLeft();
+    url.TrimRight();
+    if(url.IsEmpty()) return CString();
+    CString p = McpSettingsPath();
+    if(p.IsEmpty()) return McpTr("нет каталога настроек пользователя", "no user settings folder", "няма папка с настройки");
+    char en[8] = "";
+    GetPrivateProfileStringA("Broker", "Enabled", "", en, sizeof(en), p);
+    if(!strcmp(en, "0"))
+        return McpTr("брокер выключен пользователем", "the user turned the broker off", "брокерът е изключен от потребителя");
+    char nm[200] = "";
+    GetPrivateProfileStringA("Broker", "Name", "", nm, sizeof(nm), p);
+    McpBrokerSettings b;
+    McpLoadBroker(b);
+    bool changed = false;
+    if(!b.enabled) {
+        b.enabled = true;
+        changed = true;
+    }
+    if(b.url != url) {
+        b.url = url;
+        changed = true;
+    }
+    if(!nm[0]) {  // a new user: the ID is made, nobody types it
+        CString u = LatinId(McpUserName1C());
+        b.name = DefaultBrokerName() + (u.IsEmpty() ? CString("") : "-" + u);
+        changed = true;
+    }
+    if(!changed && g_broker && g_broker->IsRunning()) return CString();
+    if(changed && !McpSaveBroker(b))
+        return McpTr("не удалось записать настройки", "could not save the settings", "настройките не са записани");
+    char ls[8] = "";
+    GetPrivateProfileStringA("Server", "Listen", "", ls, sizeof(ls), p);
+    if(!ls[0]) {  // connected by the configuration: the local entry is not needed (the broker works in-process)
+        WritePrivateProfileStringA("Server", "Listen", "0", p);
+        if(McpServerRunning()) {  // started with a port a moment ago: start again without it
+            McpSettings s;
+            McpLoadSettings(s);
+            CString err;
+            McpServerStart(s, err);
+        }
+    }
+    if(!McpServerRunning()) return CString();  // the start of the component connects a moment later
+    return McpBrokerApply();
 }
 
 void McpBrokerStop() {
@@ -1868,6 +1950,12 @@ class CMcpServerObj : public CContextImpl<CMcpServerObj> {
     // СостояниеБрокера() - text of the connection to the MCP broker
     BL_FUNC(BrokerState, "СостояниеБрокера", 0) {
         setStr(retVal, McpBrokerStatus());
+        return TRUE;
+    }
+    // НастроитьБрокер(Адрес) - the broker address for all users of the base (from the configuration at start):
+    // a user without settings registers on the broker by himself; "" or what was not done
+    BL_FUNC(BrokerSetup, "НастроитьБрокер", 1) {
+        setStr(retVal, McpBrokerSetup(ppParams[0]->GetString()));
         return TRUE;
     }
     // ПодключитьБрокер() - reconnect according to the saved settings; "" or the error text

@@ -18,6 +18,7 @@ struct McpSettings {
     BOOL bannerMenu;   // the banner in the menu bar left of the badge (else centred under the toolbars)
     BOOL confirmExit;  // before the agent closes 1C: 5 s countdown with Cancel
     CString product;   // how the users call the program (the agent never names the platform); empty = McpDefaultProduct()
+    BOOL listen;       // local entry for agents on this computer (address, port, token); off: only through the MCP broker
 };
 CString McpDefaultProduct();                // the configuration synonym without the version: "Trade v4.5" -> "Trade"
 CString McpProduct(const McpSettings& s);   // the effective one
@@ -73,6 +74,7 @@ CString McpBrokerApply();                     // (re)connect per saved settings;
 void McpBrokerStop();
 CString McpBrokerStatus();
 long McpBrokerCalls();
+CString McpBrokerBaseTitle();  // the base ID the broker gave (else the one in the ini)
 CString McpBrokerLinkText();  // "Связь с брокером: ..."
 CString McpBrokerRegText();
 int McpBrokerLinkState();  // 0 off, 1 ok, 2 no link

@@ -175,7 +175,7 @@ class CMcpOptPage : public IPropertyPage {
         if(!m_hwnd || !m_dirty) return S_OK;
         McpSettings s;
         Read(s);
-        CString bad = McpTokenProblem(s.token);
+        CString bad = s.listen ? McpTokenProblem(s.token) : CString();  // no local entry: the token is not used
         if(!bad.IsEmpty()) {  // never save a setup that would run without a real token
             MessageBoxA(m_hwnd, CString(McpTr("Настройки не сохранены: ", "Settings not saved: ", "Настройките не са запазени: ")) + bad + ".", "MCP", MB_OK | MB_ICONWARNING);
             SetFocus(GetDlgItem(m_hwnd, IDC_TOKEN));
@@ -199,6 +199,7 @@ class CMcpOptPage : public IPropertyPage {
         m_dirty = FALSE;
         // only what the server is built from needs a restart; flags and the log path apply on the fly
         BOOL need = s.port != old.port || s.addr != old.addr || s.token != old.token || s.allowCode != old.allowCode ||
+                    s.listen != old.listen ||
                     McpLanguage(s) != McpLanguage(old) || McpProduct(s) != McpProduct(old);
         if(McpServerRunning() && need) {  // apply new port/token at once
             CString err;
@@ -239,6 +240,9 @@ class CMcpOptPage : public IPropertyPage {
     // captions of the tab in the language of the component (the .rc has the Russian ones)
     void ApplyLanguage() {
         static const struct { int id; const char *ru, *en, *bg; } cap[] = {
+            {IDC_G_LOCAL, "Локальный вход для ИИ-агентов на этом компьютере", "Local entry for AI agents on this computer",
+             "Локален вход за ИИ агенти на този компютър"},
+            {IDC_LISTEN, "Включён", "On", "Включен"},
             {IDC_L_ADDR, "Адрес:", "Addr.:", "Адрес:"},
             {IDC_L_PORT, "Порт:", "Port:", "Порт:"},
             {IDC_L_TOKEN, "Токен:", "Token:", "Токен:"},
@@ -306,6 +310,8 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_BANNER, s.banner ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_BANNERMENU, s.bannerMenu ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_CONFIRMEXIT, s.confirmExit ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(m_hwnd, IDC_LISTEN, s.listen ? BST_CHECKED : BST_UNCHECKED);
+        EnableLocal();
         SetDlgItemTextA(m_hwnd, IDC_LOGFILE, s.logFile);
         SetDlgItemTextA(m_hwnd, IDC_PRODUCT, McpProduct(s));
         {
@@ -325,7 +331,8 @@ class CMcpOptPage : public IPropertyPage {
         m_filling = TRUE;
         CheckDlgButton(m_hwnd, IDC_B_ENABLED, b.enabled ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextA(m_hwnd, IDC_B_URL, b.url);
-        SetDlgItemTextA(m_hwnd, IDC_B_NAME, b.name);
+        SetDlgItemTextA(m_hwnd, IDC_B_NAME, McpBrokerBaseTitle());
+        SendDlgItemMessageA(m_hwnd, IDC_B_NAME, EM_SETREADONLY, TRUE, 0);
         {
             McpBrokerSettings e = b;
             McpBrokerEffective(e);  // a copy of the base shows its own code
@@ -340,14 +347,7 @@ class CMcpOptPage : public IPropertyPage {
         b.url = buf;
         b.url.TrimLeft();
         b.url.TrimRight();
-        GetDlgItemTextA(m_hwnd, IDC_B_NAME, buf, sizeof(buf));
-        b.name = buf;
-        b.name.TrimLeft();
-        b.name.TrimRight();
-        // the name is part of the URL /mcp/<name>: spaces become '-' (the broker does the same)
-        b.name.Replace(' ', '-');
-        b.name.Replace('\t', '-');
-        while(b.name.Find("--") >= 0) b.name.Replace("--", "-");
+        // the base ID is given by the broker: shown, not typed (b.name keeps what the ini has)
     }
     void Read(McpSettings& s) {
         char buf[512];
@@ -371,6 +371,7 @@ class CMcpOptPage : public IPropertyPage {
         s.banner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
         s.bannerMenu = IsDlgButtonChecked(m_hwnd, IDC_BANNERMENU) == BST_CHECKED;
         s.confirmExit = IsDlgButtonChecked(m_hwnd, IDC_CONFIRMEXIT) == BST_CHECKED;
+        s.listen = IsDlgButtonChecked(m_hwnd, IDC_LISTEN) == BST_CHECKED;
         {
             char pb[128];
             GetDlgItemTextA(m_hwnd, IDC_PRODUCT, pb, sizeof(pb));
@@ -477,12 +478,15 @@ class CMcpOptPage : public IPropertyPage {
 
     void UpdateStatus() {
         if(!m_hwnd) return;
+        // local entry: green while the server listens on its port
+        SetDot(IDC_DOT_LOCAL, McpServerRunning() && !McpServerUrl().IsEmpty() ? DOT_OK : DOT_OFF);
         SetDot(IDC_DOT_SERVER, McpServerRunning() ? (m_lastErr.IsEmpty() ? DOT_OK : DOT_WARN)
                                                   : (m_lastErr.IsEmpty() ? DOT_OFF : DOT_WARN));
         CString st;
         McpSettings run;
         if(McpRunningSettings(run)) {
-            st = CString(McpTr("Работает: ", "Running: ", "Работи: ")) + McpServerUrl();
+            st = McpServerUrl().IsEmpty() ? CString(McpTr("Работает (только через брокер)", "Running (broker only)", "Работи (само през брокера)"))
+                                          : CString(McpTr("Работает: ", "Running: ", "Работи: ")) + McpServerUrl();
             CString diff = RunDiff(run);
             if(!diff.IsEmpty())
                 st += CString(McpTr("\r\nЗапущен из кода с другими параметрами: ", "\r\nStarted from code with other parameters: ", "\r\nСтартиран от код с други параметри: ")) + diff;
@@ -689,19 +693,26 @@ class CMcpOptPage : public IPropertyPage {
                                        "Default - the configuration name without the version.",
                                        "Как потребителите наричат програмата. ИИ агентът я нарича така и никога не споменава "
                                        "платформата. По подразбиране - името на конфигурацията без версията."));
-        AddTip(tip, IDC_B_NAME, McpTr("ID базы на брокере: часть адреса /mcp/<имя> и имени 1c-<имя> у ИИ-агента. Латиница, "
-                                      "цифры, - и _; пробел заменится на -. Администратор брокера может его изменить при подтверждении.",
-                                      "Base ID on the broker. Latin letters, digits, - and _; a space becomes -. The broker admin "
-                                      "may change it when approving.",
-                                      "ID на базата в брокера. Латиница, цифри, - и _; интервалът става -. Администраторът на "
-                                      "брокера може да го промени при одобрението."));
+        AddTip(tip, IDC_B_NAME, McpTr("ID базы на брокере: его присваивает брокер, по нему ИИ-агент выбирает базу. Изменить может администратор брокера.", "Base ID on the broker: the broker assigns it, the AI agent picks the base by it. The broker admin can change it.", "ID на базата в брокера: дава го брокерът, по него ИИ агентът избира базата. Може да го промени администраторът на брокера."));
         AddTip(tip, IDC_B_ENABLED, McpTr("База сама подключается к брокеру по этому адресу (входящие порты не нужны).",
                                          "The base connects to the broker at this address by itself (no incoming ports needed).",
                                          "Базата сама се свързва с брокера на този адрес (не са нужни входящи портове)."));
 #endif
     }
+    // without the local entry the address, port and token are not used: grey
+    void EnableLocal() {
+        BOOL on = IsDlgButtonChecked(m_hwnd, IDC_LISTEN) == BST_CHECKED;
+        static const int ids[] = {IDC_L_ADDR, IDC_ADDR, IDC_L_PORT, IDC_PORT, IDC_L_TOKEN, IDC_TOKEN, IDC_GEN, IDC_COPYCMD};
+        for(int i = 0; i < (int)(sizeof(ids) / sizeof(ids[0])); i++) EnableWindow(GetDlgItem(m_hwnd, ids[i]), on);
+    }
     void OnCommand(int id, int code) {
         switch(id) {
+            case IDC_LISTEN:
+                if(code == BN_CLICKED) {
+                    EnableLocal();
+                    SetDirty();
+                }
+                break;
             case IDC_PORT:
             case IDC_ADDR:
             case IDC_TOKEN:
@@ -728,7 +739,6 @@ class CMcpOptPage : public IPropertyPage {
                 break;
             case IDC_PRODUCT:
             case IDC_LOGFILE:
-            case IDC_B_NAME:
                 if(code == EN_CHANGE) SetDirty();
                 break;
             case IDC_B_URL:

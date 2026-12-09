@@ -149,6 +149,17 @@ bool McpServer::Start(const McpConfig& cfg, McpHost* host, std::string& err) {
     }
     m_sessions.clear();
     if(m_cfg.bindAddr.empty()) m_cfg.bindAddr = "127.0.0.1";
+    if(!m_cfg.listen) {  // only the broker: no port is opened, so nothing local can connect and no token is needed
+        m_listen = (unsigned int)INVALID_SOCKET;
+        m_running = 1;
+        m_startTick = GetTickCount();
+        char buf[320];
+        sprintf(buf, "ЗАПУСК сервера MCP %s: без локального входа (только через MCP-брокер), пользователь 1С %s, код 1С %s, "
+                "журнал вызовов: ", MCP_VERSION, m_cfg.userName.c_str(), m_cfg.allowCode ? "разрешён" : "запрещён");
+        Audit(std::string(buf) + Cp1251ToUtf8(m_cfg.auditPath));
+        Report(McpWord("started", m_cfg.language) + " (MCP broker, " + m_cfg.userName + ")", MCP_REP_INFO);
+        return true;
+    }
     // no anonymous mode, not even on 127.0.0.1: any local program could run 1C code otherwise
     err = McpCheckToken(m_cfg.token);
     if(!err.empty()) return false;
@@ -237,7 +248,8 @@ bool McpServer::Start(const McpConfig& cfg, McpHost* host, std::string& err) {
 
 void McpServer::Stop() {
     if(!InterlockedExchange(&m_running, 0)) return;
-    closesocket((SOCKET)m_listen);
+    bool net = (SOCKET)m_listen != INVALID_SOCKET;  // started without a port (broker only): no sockets, no WSAStartup
+    if(net) closesocket((SOCKET)m_listen);
     m_listen = (unsigned int)INVALID_SOCKET;
     if(m_acceptThread) {
         WaitForSingleObject(m_acceptThread, 3000);
@@ -258,7 +270,7 @@ void McpServer::Stop() {
     for(int w = 0; w < 100 && m_conns > 0; w++) Sleep(50);
     Audit("ОСТАНОВ сервера MCP");
     Report(McpWord("stopped", m_cfg.language), MCP_REP_INFO);
-    WSACleanup();
+    if(net) WSACleanup();
 }
 
 unsigned __stdcall McpServer::AcceptThread(void* p) {
