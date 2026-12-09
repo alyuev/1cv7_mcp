@@ -290,6 +290,7 @@ void McpBroker::Run() {
             r.set("folder", JVal::string(m_cfg.folder));
             r.set("user", JVal::string(m_cfg.user));
             if(!m_cfg.machineId.empty()) r.set("machine_id", JVal::string(m_cfg.machineId));
+            if(!m_cfg.started.empty()) r.set("started", JVal::string(m_cfg.started));
             if(!m_cfg.parentKey.empty()) r.set("parent_key", JVal::string(m_cfg.parentKey));
             r.set("auto_name", JVal::boolean(true));  // the ID is the broker's: a taken one gets a free one, no refusal
             int st = Http("POST", "/agent/register", r.dump(), resp, err, 20000);

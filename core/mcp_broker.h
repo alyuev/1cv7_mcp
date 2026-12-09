@@ -25,6 +25,7 @@ struct McpBrokerConfig {
     std::string folder;    // folder of the infobase: the broker binds the key to it
     std::string user;      // 1C user of the session (UTF-8): the broker groups and names bases by it
     std::string machineId; // MachineGuid of Windows: tells apart computers with the same name
+    std::string started;   // start time of this 1C process: the broker reads the code version only after a restart
     std::string parentKey; // a copy of the base folder: the key its own key is derived from (the broker links the copy)
 };
 

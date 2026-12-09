@@ -1559,6 +1559,14 @@ CString McpBrokerApply() {
         }
     }
     c.info = Cp1251ToUtf8((LPCSTR)("Каталог ИБ: " + BaseDir() + "; пользователь: " + EvalString("ИмяПользователя()")));
+    {   // creation time of the 1C process (FILETIME, 100 ns): the same value for every reconnect of this session
+        FILETIME cr, ex, kn, us;
+        if(GetProcessTimes(GetCurrentProcess(), &cr, &ex, &kn, &us)) {
+            char t[40];
+            wsprintfA(t, "%lu-%08lX%08lX", GetCurrentProcessId(), cr.dwHighDateTime, cr.dwLowDateTime);
+            c.started = t;
+        }
+    }
     c.version = MCP_VERSION;
     c.folder = Cp1251ToUtf8((LPCSTR)BaseDir());
     c.user = Cp1251ToUtf8((LPCSTR)EvalString("ИмяПользователя()"));
