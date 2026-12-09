@@ -27,5 +27,16 @@ bool McpNoticeConfirmExit(const McpExitTexts& t);
 
 void McpNoticeExitDone();  // the code ran and 1C is still here (no exit after all): hide the card
 void McpNoticeStop();  // the server stops: hide everything
+bool McpBadgeRect(RECT& r);  // screen rectangle of the badge while it is shown
+bool McpAnimOk();  // animations are on: not in a remote (terminal) session, setting [Chat] Animate=1
+// a ghost picture moves and resizes from one screen rectangle to another (snap: a picture of the window, NULL: a
+// plain window outline); blocks the main thread for ms. Does nothing when McpAnimOk() is false.
+// style 0: a window outline (or the picture snap), 1: a translucent orange spot (points where to look)
+void McpFly(const RECT& from, const RECT& to, int ms, HBITMAP snap, int sw, int sh, int style = 0);
+HBITMAP McpSnapScreen(const RECT& r);  // a picture of a screen rectangle (for McpFly)
+bool McpFlyFromBadge(const RECT& to);   // a spot flies from the badge to a screen rectangle (not more often than 1.5 s)
+// the welcome card in the middle of the main window (title + note, UTF-8); after holdMs it flies into the badge.
+// Returns at once; the whole show takes about the returned number of ms.
+int McpNoticeWelcome(const std::string& title, const std::string& note, int holdMs);
 
 #endif

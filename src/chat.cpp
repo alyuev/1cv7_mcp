@@ -58,6 +58,7 @@ struct ChatLink {
     CString id;
 };
 static std::vector<ChatLink> g_links;  // character ranges of the history that open 1C objects
+static bool LinkRect(const CString& id, RECT& r);  // client rectangle of a link of the history
 
 static HWND MainFrame() {
     CWnd* w = AfxGetMainWnd();
@@ -947,7 +948,18 @@ static void AttachMenu(const CString& askId) {
         return;
     }
     CString titleU = Cp1251ToUtf8((LPCSTR)f.title).c_str();
+    RECT tr, cr;
+    HBITMAP snap = NULL;
+    if(McpAnimOk() && f.frame && IsWindowVisible(f.frame) && GetWindowRect(f.frame, &tr)) snap = McpSnapScreen(tr);
     InsertAttachment(askId, titleU, file);
+    if(snap) {
+        if(LinkRect("#att:" + askId, cr)) {
+            cr.right = cr.left + 20;
+            MapWindowPoints(g_hist, NULL, (POINT*)&cr, 2);
+            McpFly(tr, cr, 450, snap, tr.right - tr.left, tr.bottom - tr.top);
+        }
+        DeleteObject(snap);
+    }
     SaveRec("att", titleU, CString(Cp1251ToUtf8((LPCSTR)file).c_str()), askId);  // the record is UTF-8
 }
 
@@ -1024,6 +1036,21 @@ static void OnChoice(const CString& id) {  // "#ch:<choice, UTF-8>": send it as 
     SendAsk(c, extra);
 }
 
+static HWND ActiveMdi() {
+    HWND mf = MainFrame();
+    HWND mdi = mf ? FindWindowExA(mf, NULL, "MDIClient", NULL) : NULL;
+    return mdi ? (HWND)SendMessage(mdi, WM_MDIGETACTIVE, 0, 0) : NULL;
+}
+// the link was clicked and a window opened: a spot flies from the link to it
+static void FlyLinkToWindow(const CString& id) {
+    RECT from, to;
+    HWND a = ActiveMdi();
+    if(!McpAnimOk() || !a || !g_hist || !LinkRect(id, from) || !GetWindowRect(a, &to)) return;
+    MapWindowPoints(g_hist, NULL, (POINT*)&from, 2);
+    UpdateWindow(a);
+    McpFly(from, to, 320, NULL, 0, 0, 1);
+}
+
 static bool OnHashLink(const CString& id) {  // links of the window itself; true: handled
     if(id.Left(4) == "#ch:") {
         OnChoice(id);
@@ -1048,6 +1075,7 @@ static bool OnHashLink(const CString& id) {  // links of the window itself; true
         HWND mf = MainFrame();
         if(mf) SetForegroundWindow(mf);
         if(!McpOpenTableFile(dir + file, title)) MessageBeep(MB_ICONEXCLAMATION);
+        else FlyLinkToWindow(id);
         return true;
     }
     return OnRateLink(id);
@@ -1480,6 +1508,7 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         HWND mf = MainFrame();
                         if(mf) SetForegroundWindow(mf);
                         if(!McpOpenObjectId(lid)) MessageBeep(MB_ICONEXCLAMATION);
+                        else FlyLinkToWindow(lid);
                         break;
                     }
             }
@@ -1530,7 +1559,126 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProc(h, msg, wp, lp);
 }
 
+// ---- welcome tour (kind "welcome" from the broker, once for a newly approved user): the badge, the window with
+// the greeting, the paperclip under it, then one of the example choices is pressed. Timer steps on the receiver
+// window; waits while a modal window of 1C is open. Texts come from the broker (UTF-8).
+static struct Tour {
+    Tour() : step(-1), waits(0), helloShown(false) {}
+    int step, waits;
+    bool helloShown;
+    CString helloT, helloN;
+    CString id, textU, plateU, clipU, clickU, clickSayU, agentU;
+    JVal choices;
+} g_tour;
+#define TOUR_TIMER 7301
+
+static bool LinkRect(const CString& id, RECT& r) {  // client rectangle of a link of the history
+    for(size_t i = 0; i < g_links.size(); i++) {
+        if(g_links[i].id != id) continue;
+        POINTL a, b;
+        SendMessage(g_hist, EM_POSFROMCHAR, (WPARAM)&a, g_links[i].from);
+        SendMessage(g_hist, EM_POSFROMCHAR, (WPARAM)&b, g_links[i].to);
+        r.left = a.x - 2;
+        r.top = a.y - 1;
+        r.right = (b.y == a.y && b.x > a.x) ? b.x + 2 : a.x + 160;
+        r.bottom = a.y + 19;
+        return true;
+    }
+    return false;
+}
+
+static void TourNext(int ms) { SetTimer(g_rcv, TOUR_TIMER, ms, NULL); }
+
+static void TourStep() {
+    KillTimer(g_rcv, TOUR_TIMER);
+    HWND mf = MainFrame();
+    if(mf && !IsWindowEnabled(mf)) {  // a modal window: the user is busy, wait
+        TourNext(1000);
+        return;
+    }
+    RECT r;
+    switch(g_tour.step++) {
+    case 0:
+        if(!g_tour.helloT.IsEmpty() && !g_tour.helloShown) {  // the welcome card, it flies into the badge
+            g_tour.helloShown = true;
+            g_tour.step = 0;
+            TourNext(McpNoticeWelcome((LPCSTR)g_tour.helloT, (LPCSTR)g_tour.helloN, 10000) + 200);
+            return;
+        }
+        if(!McpBadgeRect(r) && ++g_tour.waits < 20) {  // the badge shows up with the link to the broker: wait for it
+            g_tour.step = 0;
+            TourNext(500);
+            return;
+        }
+        if(McpBadgeRect(r)) {
+            McpSay((LPCSTR)g_tour.plateU);
+            McpSaySide(1);  // the badge is at the right edge of the window: the note to its left
+            McpFlashScreen(r, MCP_HL_FIELD, 6000);
+            TourNext(6300);
+            return;
+        }
+        TourNext(10);
+        return;
+    case 1: {
+        JVal m = JVal::object();
+        m.set("kind", JVal::string("done"));
+        m.set("id", JVal::string((LPCSTR)g_tour.id));
+        m.set("text", JVal::string((LPCSTR)g_tour.textU));
+        m.set("choices", g_tour.choices);
+        m.set("agent", JVal::string((LPCSTR)g_tour.agentU));
+        std::string* s = new std::string(m.dump());
+        SendMessage(g_rcv, WM_CHAT_IN, 0, (LPARAM)s);
+        TourNext(2500);
+        return;
+    }
+    case 2:
+        if(g_hist && LinkRect("#att:" + g_tour.id, r)) {
+            r.right = r.left + 22;
+            McpSay((LPCSTR)g_tour.clipU);
+            McpFlashRect(g_hist, r, MCP_HL_FIELD, 6000);
+            TourNext(6300);
+            return;
+        }
+        TourNext(10);
+        return;
+    case 3:
+        if(g_hist && !g_tour.clickU.IsEmpty() && LinkRect("#ch:" + g_tour.clickU, r)) {
+            McpSay((LPCSTR)g_tour.clickSayU);
+            McpFlashRect(g_hist, r, MCP_HL_ACTION, 6000);
+            TourNext(6200);
+            return;
+        }
+        g_tour.step = -1;
+        return;
+    case 4:
+        OnChoice("#ch:" + g_tour.clickU);
+    }
+    g_tour.step = -1;
+}
+
+static void TourStart(const JVal& v) {
+    if(g_tour.step >= 0) return;  // one tour at a time
+    g_tour.id = v.get("id").asStr().c_str();
+    g_tour.textU = v.get("text").asStr().c_str();
+    g_tour.plateU = v.get("plate").asStr().c_str();
+    g_tour.clipU = v.get("clip").asStr().c_str();
+    g_tour.clickU = v.get("click").asStr().c_str();
+    g_tour.clickSayU = v.get("click_say").asStr().c_str();
+    g_tour.agentU = v.get("agent").asStr().c_str();
+    g_tour.choices = v.get("choices");
+    g_tour.helloT = v.get("hello_title").asStr().c_str();
+    g_tour.helloN = v.get("hello_note").asStr().c_str();
+    g_tour.helloShown = false;
+    g_tour.step = 0;
+    g_tour.waits = 0;
+    TourNext(1500);  // after the start of 1C settles
+}
+
 static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_TIMER && wp == TOUR_TIMER) {
+        TourStep();
+        return 0;
+    }
     if(msg == WM_CHAT_ASKED) {
         std::string* s = (std::string*)lp;
         if(!s->empty() && (*s)[0] == '!') {
@@ -1566,6 +1714,11 @@ static LRESULT CALLBACK RcvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         std::string e;
         if(JVal::parse(*s, v, e)) {
             std::string kind = v.get("kind").asStr();
+            if(kind == "welcome") {
+                TourStart(v);
+                delete s;
+                return 0;
+            }
             CString textU = v.get("text").asStr().c_str();
             CString text = Utf8ToCp1251(v.get("text").asStr()).c_str();
             McpChatShow();
@@ -1702,11 +1855,25 @@ static void Create() {
 
 static bool Docked() { return g_win && (GetWindowLong(g_win, GWL_STYLE) & WS_CHILD) != 0; }
 
+// the window just showed up: a ghost grows out of the badge into it (the window waits hidden meanwhile)
+static void GrowFromBadge() {
+    RECT from, to;
+    if(!McpAnimOk() || !McpBadgeRect(from) || !GetWindowRect(g_win, &to)) return;
+    ShowWindow(g_win, SW_HIDE);
+    McpFly(from, to, 260, NULL, 0, 0);
+    ShowWindow(g_win, SW_SHOW);
+    UpdateWindow(g_win);
+}
+
 void McpChatShow() {
     if(!g_win) Create();
     if(!g_win) return;
     if(Docked() || GetPrivateProfileIntA("Chat", "Dock", 1, McpSettingsPath()) == 1) {  // trial: docked by default
-        if(McpAiDockShow(g_win, CString("AI - ") + McpBrokerBaseTitle(), TRUE)) return;
+        bool was = Docked() && McpAiDockVisible();
+        if(McpAiDockShow(g_win, CString("AI - ") + McpBrokerBaseTitle(), TRUE)) {
+            if(!was) GrowFromBadge();
+            return;
+        }
     }
     if(!IsWindowVisible(g_win)) {
         // top right of the main window, under the menu bar
@@ -1716,6 +1883,7 @@ void McpChatShow() {
         int ww = w.right - w.left;
         SetWindowPos(g_win, NULL, mf.right - ww - 24, mf.top + 80, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         ShowWindow(g_win, SW_SHOW);
+        GrowFromBadge();
     }
 }
 

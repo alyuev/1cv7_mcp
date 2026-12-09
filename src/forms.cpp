@@ -6,6 +6,7 @@
 #include "forms.h"
 #include <math.h>
 #include "textconv.h"
+#include "notice.h"
 
 static std::string U(const CString& s) { return Cp1251ToUtf8((LPCSTR)s); }
 
@@ -405,7 +406,9 @@ static COLORREF Mix(COLORREF a, COLORREF b, double f) {
 
 // ---- callout: a small note next to the target ("say"), text UTF-16, drawn by its own window
 static std::string g_say;  // UTF-8; taken by the next highlight (McpSay)
+static int g_sayPref = -1;  // side tried first for the next note (0 right, 1 left, 2 below, 3 above)
 void McpSay(const std::string& utf8) { g_say = utf8; }
+void McpSaySide(int side) { g_sayPref = side; }
 std::string McpPendingSay() { return g_say; }
 
 // The note is a rounded body with a tail (TIPT px) pointing at the target. The window is the body plus TIPT on
@@ -595,8 +598,39 @@ static void PlaceTip(HlItem& it, const RECT& tg, int& x, int& y) {
         no++;
     }
     int cx = (tg.left + tg.right) / 2, cy = (tg.top + tg.bottom) / 2;
-    static const int order[4] = {0, 2, 1, 3};
+    int order[4] = {0, 2, 1, 3};
+    int pref = (int)GetProp(it.tip, "pref") - 1;
+    if(pref >= 0 && pref < 4) {  // the preferred side first, the others in the usual order
+        int o2[4] = {pref, 0, 0, 0}, m = 1;
+        for(int q = 0; q < 4; q++) if(order[q] != pref) o2[m++] = order[q];
+        memcpy(order, o2, sizeof(order));
+    }
+    // inside the monitor of the target, not the whole virtual screen: a note must not go to the next monitor
+    {  // VC6 headers have no multimonitor API: by name from user32 (Windows 98/2000+)
+        typedef HANDLE(WINAPI * FromRectFn)(LPCRECT, DWORD);
+        typedef BOOL(WINAPI * InfoFn)(HANDLE, void*);
+        struct MonInfo { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; };
+        HMODULE u = GetModuleHandleA("user32.dll");
+        FromRectFn fr = (FromRectFn)GetProcAddress(u, "MonitorFromRect");
+        InfoFn gi = (InfoFn)GetProcAddress(u, "GetMonitorInfoA");
+        HANDLE mon = fr ? fr(&tg, 2 /* MONITOR_DEFAULTTONEAREST */) : NULL;
+        MonInfo mi;
+        mi.cbSize = sizeof(mi);
+        if(mon && gi && gi(mon, &mi)) scr = mi.rcWork;
+    }
     int best = -1, bx = 0, by = 0, fit = -1, fx = 0, fy = 0;
+    if((tg.right - tg.left) * 2 > scr.right - scr.left && (tg.bottom - tg.top) * 2 > scr.bottom - scr.top) {
+        // a big target (the whole main window): beside it is off the window or the screen - inside, top right
+        best = 2;
+        bx = max((int)tg.left + T, (int)tg.right - bw - 40);
+        by = max((int)scr.top, (int)tg.top) + 70;
+        if(bx + bw > scr.right - T) bx = scr.right - bw - T;
+        int tp0 = max(10, min(bw - 40, bw - 10));
+        TipSetSide(it.tip, best, tp0);
+        x = bx - T;
+        y = by - T;
+        return;
+    }
     for(int n = 0; n < 4 && best < 0; n++) {
         int s = order[n], px, py;
         if(s == 0) { px = tg.right + 2 + T; py = cy - bh / 2; }
@@ -730,8 +764,24 @@ static int HlAdd(HlItem& it, int ms) {
     if(!g_say.empty()) {
         CMDIFrameWnd* mf = GetMainFrame();
         it.tip = Callout(g_say, it.hasAbs ? NULL : (mf ? mf->m_hWnd : NULL));
+        if(it.tip && g_sayPref >= 0) SetProp(it.tip, "pref", (HANDLE)(g_sayPref + 1));
+        g_sayPref = -1;
         g_say.erase();
-        if(ms < 3500) ms = 3500;  // time to read
+        if(ms < 4000) ms = 4000;  // time to read
+    }
+    {  // where the frame goes (screen): a spot flies there from the badge, the eye follows it
+        RECT to;
+        bool ok = false;
+        if(it.hasAbs) to = it.abs, ok = true;
+        else if(it.target && IsWindow(it.target)) {
+            if(it.hasRel) {
+                to = it.rel;
+                MapWindowPoints(it.target, NULL, (POINT*)&to, 2);
+            } else
+                GetWindowRect(it.target, &to);
+            ok = true;
+        }
+        if(ok) McpFlyFromBadge(to);
     }
     it.id = g_hlNextId++;
     it.start = GetTickCount();

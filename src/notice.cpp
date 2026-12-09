@@ -29,7 +29,7 @@ bool g_mcpBanner = true;
 bool g_mcpBannerMenu = true;
 bool g_mcpConfirmExit = true;
 
-enum { NK_BADGE = 1, NK_BANNER = 2, NK_CARD = 3 };
+enum { NK_BADGE = 1, NK_BANNER = 2, NK_CARD = 3, NK_WELCOME = 4 };
 
 typedef BOOL(WINAPI* NoticeLayeredFn)(HWND, COLORREF, BYTE, DWORD);
 static NoticeLayeredFn Layered() {
@@ -113,6 +113,11 @@ static void RoundBox(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int 
     DeleteObject(p);
 }
 
+bool McpBadgeRect(RECT& r) {
+    if(!g_badge || !IsWindowVisible(g_badge)) return false;
+    return GetWindowRect(g_badge, &r) != 0;
+}
+
 static void PaintBadge(HDC dc, const RECT& rc) {
     // orange: a tool runs; violet: a request of the AI window is out; grey: idle
     RoundBox(dc, rc, g_busy ? RGB(232, 118, 20) : McpChatBusy() ? RGB(122, 63, 209) : RGB(140, 140, 140),
@@ -183,6 +188,8 @@ static void PaintCard(HDC dc, const RECT& rc) {
     SelectObject(dc, of);
 }
 
+static void PaintWelcome(HDC dc, const RECT& rc);
+
 static LRESULT CALLBACK NoticeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     int kind = (int)GetWindowLong(h, GWL_USERDATA);
     switch(msg) {
@@ -195,11 +202,12 @@ static LRESULT CALLBACK NoticeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         HDC m = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
         HGDIOBJ ob = SelectObject(m, bmp);
-        HBRUSH bg = CreateSolidBrush(kind == NK_CARD ? RGB(255, 250, 236) : RGB(38, 38, 40));
+        HBRUSH bg = CreateSolidBrush(kind == NK_CARD ? RGB(255, 250, 236) : kind == NK_WELCOME ? RGB(246, 250, 255) : RGB(38, 38, 40));
         FillRect(m, &rc, bg);
         DeleteObject(bg);
         if(kind == NK_BADGE) PaintBadge(m, rc);
         else if(kind == NK_BANNER) PaintBanner(m, rc);
+        else if(kind == NK_WELCOME) PaintWelcome(m, rc);
         else PaintCard(m, rc);
         BitBlt(dc, 0, 0, rc.right, rc.bottom, m, 0, 0, SRCCOPY);
         SelectObject(m, ob);
@@ -256,7 +264,7 @@ static HWND Create(int kind) {
         reg = true;
     }
     Fonts();
-    DWORD ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (kind == NK_CARD ? WS_EX_TOPMOST : 0) |
+    DWORD ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (kind == NK_CARD || kind == NK_WELCOME ? WS_EX_TOPMOST : 0) |
                (kind == NK_BANNER && Layered() ? WS_EX_LAYERED : 0);
     HWND h = CreateWindowExA(ex, "1cmcpNotice", "", WS_POPUP, 0, 0, 10, 10, MainFrame(), NULL, g_hInstDll, NULL);
     if(h) SetWindowLong(h, GWL_USERDATA, kind);
@@ -426,6 +434,226 @@ void McpNoticeEnd() {
     Tick(true);
 }
 
+bool McpAnimOk() {
+    // Animate: 0 off, 1 on except in a remote (terminal) session - every frame goes the wire there, 2 on everywhere
+    int a = GetPrivateProfileIntA("Chat", "Animate", 1, McpSettingsPath());
+    if(a == 1 && GetSystemMetrics(0x1000 /* SM_REMOTESESSION */)) return false;
+    return a != 0;
+}
+
+static LRESULT CALLBACK GhostProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if(msg == WM_ERASEBKGND) return 1;
+    if(msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if(msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProc(h, msg, wp, lp);
+}
+
+static void GhostPaint(HWND g, int w, int hh, HBITMAP snap, int sw, int sh) {
+    HDC dc = GetDC(g);
+    if(snap) {
+        HDC m = CreateCompatibleDC(dc);
+        HGDIOBJ ob = SelectObject(m, snap);
+        SetStretchBltMode(dc, HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, NULL);
+        StretchBlt(dc, 0, 0, w, hh, m, 0, 0, sw, sh, SRCCOPY);
+        SelectObject(m, ob);
+        DeleteDC(m);
+    } else {  // the outline of a window: white body, blue frame, a title strip
+        RECT r = {0, 0, w, hh};
+        HBRUSH b = CreateSolidBrush(RGB(255, 255, 255));
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+        RECT t = {0, 0, w, hh < 60 ? hh / 4 : 22};
+        b = CreateSolidBrush(RGB(214, 228, 248));
+        FillRect(dc, &t, b);
+        DeleteObject(b);
+        b = CreateSolidBrush(RGB(20, 90, 220));
+        FrameRect(dc, &r, b);
+        InflateRect(&r, -1, -1);
+        FrameRect(dc, &r, b);
+        DeleteObject(b);
+    }
+    ReleaseDC(g, dc);
+}
+
+void McpFly(const RECT& from, const RECT& to, int ms, HBITMAP snap, int sw, int sh, int style) {
+    if(!McpAnimOk() || ms <= 0) return;
+    static bool reg = false;
+    if(!reg) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = GhostProc;
+        wc.hInstance = g_hInstDll;
+        wc.lpszClassName = "1cmcpGhost";
+        RegisterClassA(&wc);
+        reg = true;
+    }
+    bool spot = style == 1 && Layered();
+    HWND g = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | (spot ? WS_EX_LAYERED : 0), "1cmcpGhost",
+                             "", WS_POPUP, from.left, from.top, 1, 1, MainFrame(), NULL, g_hInstDll, NULL);
+    if(!g) return;
+    if(spot) Layered()(g, 0, 120, LWA_ALPHA);
+    DWORD t0 = GetTickCount();
+    for(;;) {
+        int el = (int)(GetTickCount() - t0);
+        double f = el >= ms ? 1.0 : (double)el / ms;
+        f = f * f * (3 - 2 * f);  // smooth start and end
+        int l = from.left + (int)((to.left - from.left) * f), t = from.top + (int)((to.top - from.top) * f);
+        int r = from.right + (int)((to.right - from.right) * f), b = from.bottom + (int)((to.bottom - from.bottom) * f);
+        int w = r - l < 4 ? 4 : r - l, hh = b - t < 4 ? 4 : b - t;
+        SetWindowPos(g, HWND_TOPMOST, l, t, w, hh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if(style == 1) {
+            HDC dc = GetDC(g);
+            RECT rr = {0, 0, w, hh};
+            HBRUSH b = CreateSolidBrush(RGB(255, 150, 0));
+            FillRect(dc, &rr, b);
+            DeleteObject(b);
+            b = CreateSolidBrush(RGB(225, 30, 30));
+            FrameRect(dc, &rr, b);
+            DeleteObject(b);
+            ReleaseDC(g, dc);
+        } else
+            GhostPaint(g, w, hh, snap, sw, sh);
+        GdiFlush();
+        if(el >= ms) break;
+        Sleep(15);
+    }
+    DestroyWindow(g);
+}
+
+HBITMAP McpSnapScreen(const RECT& r) {
+    int w = r.right - r.left, hh = r.bottom - r.top;
+    if(w <= 0 || hh <= 0) return NULL;
+    HDC sdc = GetDC(NULL);
+    HDC m = CreateCompatibleDC(sdc);
+    HBITMAP b = CreateCompatibleBitmap(sdc, w, hh);
+    HGDIOBJ ob = SelectObject(m, b);
+    BitBlt(m, 0, 0, w, hh, sdc, r.left, r.top, SRCCOPY);
+    SelectObject(m, ob);
+    DeleteDC(m);
+    ReleaseDC(NULL, sdc);
+    return b;
+}
+
+bool McpFlyFromBadge(const RECT& to) {
+    static DWORD last = 0;
+    RECT from;
+    if(!McpAnimOk() || !McpBadgeRect(from)) return false;
+    if(abs(from.left - to.left) < 8 && abs(from.top - to.top) < 8) return false;  // that is the badge itself
+    RECT mr;  // the whole main window (or most of it): the eye needs no guide there
+    HWND mf = MainFrame();
+    if(mf && GetWindowRect(mf, &mr) && (to.right - to.left) * 2 > mr.right - mr.left && (to.bottom - to.top) * 2 > mr.bottom - mr.top)
+        return false;
+    if(last && GetTickCount() - last < 1500) return false;  // a series of highlights: only the first one flies
+    last = GetTickCount();
+    McpFly(from, to, 300, NULL, 0, 0, 1);
+    return true;
+}
+
+// ---- the welcome card: shown in the middle, after the hold it flies into the badge
+static HWND g_wel = NULL;
+static std::wstring g_wTitle, g_wNote;
+static UINT g_welTimer = 0;
+static DWORD g_welT0 = 0;
+static int g_welHold = 0, g_welX = 0, g_welY = 0;
+static const int WEL_IN_MS = 700;  // fade in and rise
+
+static void PaintWelcome(HDC dc, const RECT& rc) {
+    RECT r = rc;
+    RoundBox(dc, r, RGB(246, 250, 255), RGB(20, 90, 220), 3, 18);
+    RECT ai = {22, (rc.bottom - 34) / 2, 22 + 52, (rc.bottom - 34) / 2 + 34};  // the badge, big
+    RoundBox(dc, ai, RGB(95, 95, 100), RGB(95, 95, 100), 0, 34);
+    SetBkMode(dc, TRANSPARENT);
+    HGDIOBJ of = SelectObject(dc, g_bold);
+    SetTextColor(dc, RGB(255, 255, 255));
+    DrawTextW(dc, g_badgeText.c_str(), -1, &ai, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SetTextColor(dc, RGB(15, 50, 120));
+    RECT t = {92, 26, rc.right - 22, 52};
+    DrawTextW(dc, g_wTitle.c_str(), -1, &t, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(dc, g_font);
+    SetTextColor(dc, RGB(40, 40, 50));
+    t.top = 58;
+    t.bottom = rc.bottom - 16;
+    DrawTextW(dc, g_wNote.c_str(), -1, &t, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, of);
+}
+
+static VOID CALLBACK WelTimer(HWND, UINT, UINT, DWORD) {
+    if(!g_wel) return;
+    int el = (int)(GetTickCount() - g_welT0);
+    if(el <= WEL_IN_MS + 40 && McpAnimOk() && Layered()) {
+        double f = el >= WEL_IN_MS ? 1.0 : (double)el / WEL_IN_MS;
+        f = 1 - (1 - f) * (1 - f) * (1 - f);  // fast start, soft end
+        Layered()(g_wel, 0, (BYTE)(255 * f), LWA_ALPHA);
+        SetWindowPos(g_wel, HWND_TOPMOST, g_welX, g_welY + (int)(24 * (1 - f)), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        return;
+    }
+    if(el < g_welHold) return;
+    KillTimer(NULL, g_welTimer);
+    g_welTimer = 0;
+    RECT from, to;
+    GetWindowRect(g_wel, &from);
+    int w = from.right - from.left, hh = from.bottom - from.top;
+    HBITMAP snap = NULL;
+    if(McpAnimOk()) {  // a picture of the card for the flight
+        HDC sdc = GetDC(NULL);
+        HDC m = CreateCompatibleDC(sdc);
+        snap = CreateCompatibleBitmap(sdc, w, hh);
+        HGDIOBJ ob = SelectObject(m, snap);
+        RECT rc = {0, 0, w, hh};
+        HBRUSH bg = CreateSolidBrush(RGB(246, 250, 255));
+        FillRect(m, &rc, bg);
+        DeleteObject(bg);
+        PaintWelcome(m, rc);
+        SelectObject(m, ob);
+        DeleteDC(m);
+        ReleaseDC(NULL, sdc);
+    }
+    Hide(g_wel);
+    if(!McpBadgeRect(to)) {  // no badge (yet): the top right corner of the main window
+        HWND mf = MainFrame();
+        RECT mr;
+        GetWindowRect(mf, &mr);
+        SetRect(&to, mr.right - 60, mr.top + 4, mr.right - 30, mr.top + 22);
+    }
+    if(snap) {
+        McpFly(from, to, 550, snap, w, hh);
+        DeleteObject(snap);
+    }
+}
+
+int McpNoticeWelcome(const std::string& title, const std::string& note, int holdMs) {
+    HWND mf = MainFrame();
+    RECT wr;
+    if(!mf) return 0;
+    if(!WorkRect(wr)) GetWindowRect(mf, &wr);
+    Fonts();
+    if(!g_wel) g_wel = Create(NK_WELCOME);
+    if(!g_wel) return 0;
+    g_wTitle = W(title);
+    g_wNote = W(note);
+    int w = TextWidth(g_bold, g_wTitle) + 120;
+    if(w < 460) w = 460;
+    if(w > wr.right - wr.left - 40) w = wr.right - wr.left - 40;
+    int hh = 120;
+    int x = wr.left + (wr.right - wr.left - w) / 2, y = wr.top + (wr.bottom - wr.top - hh) / 2;
+    bool fade = McpAnimOk() && Layered();
+    if(fade) {
+        SetWindowLong(g_wel, GWL_EXSTYLE, GetWindowLong(g_wel, GWL_EXSTYLE) | WS_EX_LAYERED);
+        Layered()(g_wel, 0, 0, LWA_ALPHA);
+    }
+    g_welX = x;
+    g_welY = y;
+    Place(g_wel, x, fade ? y + 24 : y, w, hh, 18);
+    SetWindowPos(g_wel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    RedrawWindow(g_wel, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    g_welT0 = GetTickCount();
+    g_welHold = holdMs;
+    if(g_welTimer) KillTimer(NULL, g_welTimer);
+    g_welTimer = SetTimer(NULL, 0, 15, WelTimer);
+    return holdMs + (McpAnimOk() ? 600 : 100);
+}
+
 bool McpNoticeConfirmExit(const McpExitTexts& t) {
     HWND mf = MainFrame();
     RECT wr;
@@ -451,6 +679,25 @@ bool McpNoticeConfirmExit(const McpExitTexts& t) {
     g_cBtn.bottom = hh - 16;
     g_cBtn.top = g_cBtn.bottom - 30;
     int x = wr.left + (wr.right - wr.left - w) / 2, y = wr.top + (wr.bottom - wr.top - hh) / 2;
+    RECT badge;
+    if(McpAnimOk() && McpBadgeRect(badge)) {  // the card comes out of the badge
+        g_cCount = g_mcpConfirmExit ? std::wstring() : W(t.closing);
+        HDC sdc = GetDC(NULL);
+        HDC m = CreateCompatibleDC(sdc);
+        HBITMAP snap = CreateCompatibleBitmap(sdc, w, hh);
+        HGDIOBJ ob = SelectObject(m, snap);
+        RECT rc = {0, 0, w, hh};
+        HBRUSH bg = CreateSolidBrush(RGB(255, 250, 236));
+        FillRect(m, &rc, bg);
+        DeleteObject(bg);
+        PaintCard(m, rc);
+        SelectObject(m, ob);
+        DeleteDC(m);
+        ReleaseDC(NULL, sdc);
+        RECT to = {x, y, x + w, y + hh};
+        McpFly(badge, to, 350, snap, w, hh);
+        DeleteObject(snap);
+    }
     Place(g_card, x, y, w, hh, 18);
     SetWindowPos(g_card, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     bool front = GetForegroundWindow() == mf;
@@ -504,6 +751,7 @@ void McpNoticeStop() {
     Hide(g_badge);
     Hide(g_banner);
     Hide(g_card);
+    Hide(g_wel);
     if(g_timer) {
         KillTimer(NULL, g_timer);
         g_timer = 0;

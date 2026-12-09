@@ -347,7 +347,7 @@ class CMcpHost : public McpHost {
     void MainWindowNote(const std::string& say) {
         CWnd* mw = AfxGetMainWnd();
         if(!mw || say.empty()) return;
-        McpSay(say);
+        McpSay(g_mcpBanner ? std::string() : say);  // with the banner by the badge the same words would be shown twice
         bool saved = g_mcpHighlight;
         g_mcpHighlight = true;
         McpFlash(mw->m_hWnd, MCP_HL_FORM, 2500);
@@ -445,7 +445,7 @@ class CMcpHost : public McpHost {
             if(exiting) {
                 if(!ConfirmExit(args.get("say").asStr(), text)) return false;
             } else if(!ctx)
-                MainWindowNote(args.get("say").asStr());
+                if(!args.get("quiet").asBool(false)) MainWindowNote(args.get("say").asStr());  // quiet: a service call of the broker
             bool ok = RunModule(code, 0, text, ctx, fm);
             if(exiting) McpNoticeExitDone();
             return ok;
@@ -1729,6 +1729,27 @@ CString McpBrokerRegText() {
 // Every 2 s in the main thread (chat.cpp timer). Bases set up before 0.12.2 have no Folder in the ini: the broker
 // knows it (the folder the key was registered from) - save it. Refused as a copy: switch to the derived key.
 void McpBrokerSync() {
+    {   // the request waits for the broker admin: say the code once in the message window, the admin may ask for it
+        static int lastReg = -1;
+        int r = g_broker && g_broker->IsRunning() ? (int)g_broker->Reg() : -1;
+        if(r != lastReg) {
+            if(lastReg == McpBroker::REG_PENDING && r == McpBroker::REG_ACTIVE && pBkEndUI)  // approved while 1C runs
+                pBkEndUI->DoMessageLine(McpTr("ИИ-брокер: подключение подтверждено, ИИ-помощник готов к работе",
+                                              "AI broker: the connection is approved, the AI assistant is ready",
+                                              "ИИ-брокер: връзката е одобрена, ИИ асистентът е готов"),
+                                        mmBlueTriangle);
+            lastReg = r;
+            if(r == McpBroker::REG_PENDING && pBkEndUI) {
+                McpBrokerSettings b;
+                McpLoadBroker(b);
+                McpBrokerEffective(b);
+                pBkEndUI->DoMessageLine(CString(McpTr("ИИ-брокер: заявка на подключение ждёт подтверждения администратора брокера, код ",
+                                                      "AI broker: the connection request waits for the broker admin, code ",
+                                                      "ИИ-брокер: заявката за връзка чака одобрение от администратора, код ")) + b.code,
+                                        mmBlueTriangle);
+            }
+        }
+    }
     // the answer about the derived key of a copy names the copy's own folder: not the folder of the saved key
     if(!g_broker || !g_broker->IsRunning() || g_brokerDerived) return;
     std::string owner = g_broker->OwnerFolder();

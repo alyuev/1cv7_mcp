@@ -58,6 +58,7 @@ int McpFlash(HWND target, int style, int ms);
 void McpFlashRestart(int id);  // start the pulse/fade again (after a long action)
 // the agent's words (UTF-8) shown in a callout next to the NEXT highlight (frame) - the "say" argument
 void McpSay(const std::string& utf8);
+void McpSaySide(int side);  // the next note: try this side first (0 right, 1 left, 2 below, 3 above)
 void McpHighlightWait(int ms);  // wait in the main thread while the frames and notes keep drawing
 std::string McpPendingSay();
 int McpFlashRect(HWND target, const RECT& rel, int style, int ms);  // client-coords rectangle of a window
