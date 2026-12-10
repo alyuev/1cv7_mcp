@@ -1045,13 +1045,17 @@ bool McpHighlight(const McpForm& f, const std::string& control, const std::strin
     }
     info.set("id", JVal::number(hit->id));
     info.set("class", JVal::string(U(hit->cls)));
-    if(!IsWindowVisible(hit->wnd) && !hit->layer.IsEmpty()) {  // on another tab: open it first, like a user
+    if(!hit->layer.IsEmpty()) {  // the tab of the control's layer must be the selected one, like after a user's click
+        // (also when the control is already visible: code may have switched the layer without the tab label)
         JVal ti = JVal::object();
         std::string te;
+        bool hidden = !IsWindowVisible(hit->wnd);
         if(SelectTabForLayer(f, hit->layer, ti, te)) {
-            info.set("tab", ti);
-            McpHighlightWait(700);  // the frame on the tab label, then the control
-        } else
+            if(!ti.get("already").asBool()) {
+                info.set("tab", ti);
+                McpHighlightWait(700);  // the frame on the tab label, then the control
+            }
+        } else if(hidden)
             info.set("tab_error", JVal::string(te));
     }
     if(!McpInView(hit->wnd)) {

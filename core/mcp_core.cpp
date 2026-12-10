@@ -937,8 +937,9 @@ JVal McpServer::ToolsList() {
             AddWaitProps(q);
             AddSay(q);
             list.push(Tool("select_tab", "Открыть закладку формы",
-                           "Opens a tab of the form like a user's click (the form shows that tab's controls). "
-                           "highlight opens the tab of a hidden control by itself.",
+                           "Opens a tab of the form like a user's click: the tab label is framed and selected, the form "
+                           "shows that tab's controls. highlight opens the tab of a control by itself. Never switch "
+                           "tabs in code (Форма.ИспользоватьСлой): the controls change but the tab label stays on the old tab.",
                            q, "tab,say", false));
         }
         list.push(Tool("press_button", "Нажать кнопку формы",
@@ -1070,7 +1071,8 @@ JVal McpServer::ToolsList() {
     }
     list.push(Tool("highlight", "Показать элемент",
                    "Highlights a form control or whole form to show the user what you mean. A control on another tab: "
-                   "that tab is opened first. Agent actions are highlighted automatically.",
+                   "that tab is opened first like a user's click (no select_tab or code needed; never Форма.ИспользоватьСлой). "
+                   "Agent actions are highlighted automatically.",
                    p, NULL, true));
 
     p = JVal::object();
