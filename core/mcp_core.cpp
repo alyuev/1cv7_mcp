@@ -808,7 +808,8 @@ JVal McpServer::Dispatch(const JVal& msg, const McpReqCtx& ctx, std::string* new
 
 // tools that act in 1C: the agent must say what the action is for (shown to the user)
 bool McpSayRequired(const std::string& name) {
-    return name == "eval" || name == "run_code" || name == "press_button" || name == "system_command" || name == "press_keys" ||
+    return name == "eval" || name == "run_code" || name == "press_button" || name == "select_tab" ||
+           name == "system_command" || name == "press_keys" ||
            name == "call_form_procedure" || name == "set_value" || name == "open_object" || name == "close_form";
 }
 
@@ -929,6 +930,17 @@ JVal McpServer::ToolsList() {
         p.set("button", Prop("string", "Button or checkbox: identifier (кнВыполнить), caption or id from form_controls."));
         AddWaitProps(p);
         AddSay(p);
+        {
+            JVal q = JVal::object();
+            q.set("form", Prop("string", kFormDoc));
+            q.set("tab", Prop("string", "Tab: caption, layer name (layer from form_controls) or 1-based number."));
+            AddWaitProps(q);
+            AddSay(q);
+            list.push(Tool("select_tab", "Открыть закладку формы",
+                           "Opens a tab of the form like a user's click (the form shows that tab's controls). "
+                           "highlight opens the tab of a hidden control by itself.",
+                           q, "tab,say", false));
+        }
         list.push(Tool("press_button", "Нажать кнопку формы",
                        "Presses a form button/checkbox like a mouse click (runs its formula). Skips hidden/disabled. "
                        "Returns new messages and form_closed.",
@@ -1057,8 +1069,8 @@ JVal McpServer::ToolsList() {
                        q, "text", true));
     }
     list.push(Tool("highlight", "Показать элемент",
-                   "Highlights a form control or whole form to show the user what you mean. Agent actions are "
-                   "highlighted automatically.",
+                   "Highlights a form control or whole form to show the user what you mean. A control on another tab: "
+                   "that tab is opened first. Agent actions are highlighted automatically.",
                    p, NULL, true));
 
     p = JVal::object();
@@ -1150,7 +1162,7 @@ JVal McpServer::CallTool(const std::string& name, const JVal& args, bool& isErro
         else text = Run1C(name, args, isError, pending);
     } else if(name == "read_messages" || name == "clear_messages" || name == "forms" || name == "form_controls" ||
               name == "metadata" || name == "read_table" || name == "object_id" || name == "highlight" ||
-              name == "ui_find" || name == "show_menu" || name == "caption")
+              name == "ui_find" || name == "show_menu" || name == "caption" || name == "select_tab")
         text = Run1C(name, args, isError, pending);
     else
         return JVal();

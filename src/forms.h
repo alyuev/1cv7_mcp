@@ -72,4 +72,13 @@ bool McpFindField(const McpForm& f, const std::string& name, std::string& codeNa
 bool McpCloseForm(const McpForm& f, std::string& err, JVal& info);
 bool McpReadTable(const McpForm& f, int fromRow, int maxRows, int maxCols, JVal& out, std::string& err);
 
+// tabs of a form (Форма.Закладки): value = layer names the form module switches to in ПриВыбореЗакладки
+// (usually the layer name itself, or "Слой1,Слой2"), caption = text on the tab
+struct McpTab { CString value, caption; };
+// reads Форма.Закладки in the form's context (set by 1cmcp.cpp: needs the module runner)
+extern bool (*g_mcpFormTabs)(const McpForm& f, std::vector<McpTab>& tabs);
+// select a tab like a user's click (the form's ПриВыбореЗакладки runs), with the action frame on its label.
+// tab: caption, value (layer) or 1-based number. err is UTF-8.
+bool McpSelectTab(const McpForm& f, const std::string& tab, JVal& info, std::string& err);
+
 #endif

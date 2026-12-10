@@ -365,7 +365,8 @@ class CMcpHost : public McpHost {
     struct NoticeScope {
         NoticeScope(const std::string& tool, const JVal& args) {
             static const char* acting[] = {"run_code", "eval", "press_button", "set_value", "call_form_procedure",
-                                           "open_object", "close_form", "system_command", "press_keys", "read_table", NULL};
+                                           "open_object", "close_form", "system_command", "press_keys", "read_table",
+                                           "select_tab", NULL};
             std::string action;
             for(int i = 0; acting[i]; i++)
                 if(tool == acting[i]) {
@@ -565,6 +566,25 @@ class CMcpHost : public McpHost {
             if(sec > 30) sec = 30;
             bool ok = McpHighlight(f, cs, args.get("mode").asStr(), (int)(sec * 1000), r, err);
             if(!ok) r.set("error", JVal::string(err));
+            text = r.dump();
+            return ok;
+        }
+        if(tool == "select_tab") {
+            McpForm f;
+            std::string err;
+            JVal r = JVal::object();
+            if(!McpFindForm(args, f, err)) {
+                text = Error(err);
+                return false;
+            }
+            r.set("form", McpFormJson(f));
+            int msgBefore = MsgLineCount();
+            const JVal& t = args.get("tab");
+            JVal info = JVal::object();
+            bool ok = McpSelectTab(f, t.isNum() ? NumStr(t.asNum()) : t.asStr(), info, err);
+            r.set("tab", info);
+            if(!ok) r.set("error", JVal::string(err));
+            MsgSetNew(r, msgBefore);
             text = r.dump();
             return ok;
         }
@@ -960,6 +980,40 @@ static HWND CreateMsgWindow() {
     return CreateWindowExA(0, cls, "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, g_hInstDll, NULL);
 }
 
+// Форма.Закладки of a form, read in the form's context (value, caption)
+static bool FormTabsImpl(const McpForm& f, std::vector<McpTab>& tabs) {
+    CBLContext* ctx = McpFormContext(f);
+    if(!ctx) return false;
+    std::string text;
+    if(!g_host.RunModule("Результат = \"\";\r\n"
+                         "Зкл = Форма.Закладки;\r\n"
+                         "Для Нзкл = 1 По Зкл.РазмерСписка() Цикл\r\n"
+                         "  Пзкл = \"\";\r\n"
+                         "  Ззкл = Зкл.ПолучитьЗначение(Нзкл, Пзкл);\r\n"
+                         "  Результат = Результат + Строка(Ззкл) + Симв(1) + Пзкл + Симв(2);\r\n"
+                         "КонецЦикла;\r\n",
+                         0, text, ctx, McpFormModule(f)))
+        return false;
+    JVal v;
+    std::string err;
+    if(!JVal::parse(text, v, err)) return false;
+    std::string s = Utf8ToCp1251(v.get("result").get("value").asStr());
+    size_t p = 0;
+    while(p < s.size()) {
+        size_t e = s.find('\x02', p);
+        if(e == std::string::npos) break;
+        std::string one = s.substr(p, e - p);
+        size_t c = one.find('\x01');
+        McpTab t;
+        t.value = one.substr(0, c).c_str();
+        t.caption = c == std::string::npos ? "" : one.substr(c + 1).c_str();
+        if(t.caption.IsEmpty()) t.caption = t.value;
+        tabs.push_back(t);
+        p = e + 1;
+    }
+    return true;
+}
+
 static CString EvalString(const char* expr) {
     std::string text;
     if(!g_host.RunModule(std::string("Результат = ") + expr + ";", 1, text)) return CString();
@@ -1340,6 +1394,7 @@ BOOL McpServerStart(const McpSettings& s, CString& err) {
     CWnd* mainWnd = AfxGetMainWnd();
     cfg.mainWnd = mainWnd ? mainWnd->m_hWnd : NULL;
     if(!g_host.m_wnd) g_host.m_wnd = CreateMsgWindow();
+    g_mcpFormTabs = FormTabsImpl;
     if(!g_host.m_wnd) {
         err = "не удалось создать служебное окно";
         return FALSE;

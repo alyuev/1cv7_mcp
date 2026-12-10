@@ -7,6 +7,7 @@
 #include <math.h>
 #include "textconv.h"
 #include "notice.h"
+#include <commctrl.h>
 
 static std::string U(const CString& s) { return Cp1251ToUtf8((LPCSTR)s); }
 
@@ -885,6 +886,144 @@ static const McpCtrl* FindControl(const std::vector<McpCtrl>& v, const std::stri
     return hit;
 }
 
+// ---------------------------------------------------------------- tabs of a form
+bool (*g_mcpFormTabs)(const McpForm& f, std::vector<McpTab>& tabs) = NULL;
+
+static CString TabText(HWND tab, int i) {
+    char buf[256];
+    buf[0] = 0;
+    TCITEMA it;
+    memset(&it, 0, sizeof(it));
+    it.mask = TCIF_TEXT;
+    it.pszText = buf;
+    it.cchTextMax = sizeof(buf);
+    SendMessage(tab, TCM_GETITEMA, i, (LPARAM)&it);
+    return buf;
+}
+
+struct TabFind {
+    const std::vector<McpTab>* tabs;
+    HWND found;
+};
+// the tab control of Форма.Закладки: same number of items and the same captions
+static BOOL CALLBACK FindTabs(HWND h, LPARAM lp) {
+    TabFind* tf = (TabFind*)lp;
+    if(ClassOf(h) != "SysTabControl32") return TRUE;
+    int n = (int)SendMessage(h, TCM_GETITEMCOUNT, 0, 0);
+    if(n != (int)tf->tabs->size()) return TRUE;
+    for(int i = 0; i < n; i++)
+        if(Fold(TabText(h, i)) != Fold((*tf->tabs)[i].caption)) return TRUE;
+    tf->found = h;
+    return FALSE;
+}
+
+static bool FormTabs(const McpForm& f, std::vector<McpTab>& tabs, HWND& tab, std::string& err) {
+    tab = NULL;
+    if(!g_mcpFormTabs || !g_mcpFormTabs(f, tabs) || tabs.empty()) {
+        err = Cp1251ToUtf8("у формы нет закладок (Форма.Закладки пуст)");
+        return false;
+    }
+    TabFind tf = {&tabs, NULL};
+    EnumChildWindows(f.frame, FindTabs, (LPARAM)&tf);
+    tab = tf.found;
+    if(!tab) {
+        err = Cp1251ToUtf8("не найдено окно закладок формы");
+        return false;
+    }
+    return true;
+}
+
+// the tab whose value (layer list of ПриВыбореЗакладки) names this layer
+static int TabOfLayer(const std::vector<McpTab>& tabs, const CString& layer) {
+    CString want = Fold(layer);
+    for(size_t i = 0; i < tabs.size(); i++) {
+        CString v = tabs[i].value;
+        while(!v.IsEmpty()) {
+            int c = v.Find(',');
+            CString one = c < 0 ? v : v.Left(c);
+            v = c < 0 ? CString("") : v.Mid(c + 1);
+            one.TrimLeft();
+            one.TrimRight();
+            if(Fold(one) == want) return (int)i;
+        }
+    }
+    for(size_t j = 0; j < tabs.size(); j++)  // forms that name the layers by the captions
+        if(Fold(tabs[j].caption) == want) return (int)j;
+    return -1;
+}
+
+static bool SelectTabIdx(const McpForm& f, HWND tab, const std::vector<McpTab>& tabs, int idx, JVal& info,
+                         std::string& err, bool noteOnTab) {
+    info.set("number", JVal::number(idx + 1));
+    info.set("caption", JVal::string(U(tabs[idx].caption)));
+    info.set("value", JVal::string(U(tabs[idx].value)));
+    if((int)SendMessage(tab, TCM_GETCURSEL, 0, 0) == idx) {
+        info.set("already", JVal::boolean(true));
+        return true;
+    }
+    if(!IsWindowVisible(tab) || !IsWindowEnabled(tab)) {
+        err = Cp1251ToUtf8("закладки формы сейчас скрыты или недоступны");
+        return false;
+    }
+    Activate(f);
+    RECT r;
+    int hl = 0;
+    if(SendMessage(tab, TCM_GETITEMRECT, idx, (LPARAM)&r)) {  // the label: like a button press
+        std::string keep = g_say;  // the agent's note goes with the control, not with the tab label
+        if(!noteOnTab) g_say.erase();
+        hl = McpFlashRect(tab, r, MCP_HL_ACTION, 1800);
+        if(!noteOnTab) g_say = keep;
+        POINT p = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+        ClientToScreen(tab, &p);
+        SetCursorPos(p.x, p.y);
+        McpHighlightWait(450);  // the frame closes in on the label before the switch
+    }
+    // without TCS_BUTTONS this also selects the tab and notifies the form (TCN_SELCHANGING/TCN_SELCHANGE):
+    // 1C runs ПриВыбореЗакладки as for a click
+    SendMessage(tab, TCM_SETCURFOCUS, idx, 0);
+    if(hl) McpFlashRestart(hl);
+    if((int)SendMessage(tab, TCM_GETCURSEL, 0, 0) != idx) {
+        err = Cp1251ToUtf8("форма не переключила закладку");
+        return false;
+    }
+    return true;
+}
+
+static bool SelectTabForLayer(const McpForm& f, const CString& layer, JVal& info, std::string& err) {
+    std::vector<McpTab> tabs;
+    HWND tab;
+    if(!FormTabs(f, tabs, tab, err)) return false;
+    int idx = TabOfLayer(tabs, layer);
+    if(idx < 0) {
+        err = Cp1251ToUtf8("нет закладки для слоя \"") + U(layer) + "\"";
+        return false;
+    }
+    return SelectTabIdx(f, tab, tabs, idx, info, err, false);
+}
+
+bool McpSelectTab(const McpForm& f, const std::string& want, JVal& info, std::string& err) {
+    std::vector<McpTab> tabs;
+    HWND tab;
+    if(!FormTabs(f, tabs, tab, err)) return false;
+    JVal all = JVal::array();
+    for(size_t k = 0; k < tabs.size(); k++) all.push(JVal::string(U(tabs[k].caption)));
+    info.set("tabs", all);
+    CString w = Fold(Utf8ToCp1251(want).c_str());
+    int idx = -1;
+    for(size_t i = 0; i < tabs.size() && idx < 0; i++)
+        if(Fold(tabs[i].caption) == w) idx = (int)i;
+    if(idx < 0) idx = TabOfLayer(tabs, Utf8ToCp1251(want).c_str());
+    if(idx < 0) {
+        int n = atoi(want.c_str());
+        if(n >= 1 && n <= (int)tabs.size()) idx = n - 1;
+    }
+    if(idx < 0) {
+        err = Cp1251ToUtf8("нет закладки \"") + want + Cp1251ToUtf8("\" (см. tabs)");
+        return false;
+    }
+    return SelectTabIdx(f, tab, tabs, idx, info, err, true);
+}
+
 bool McpHighlight(const McpForm& f, const std::string& control, const std::string& mode, int ms, JVal& info,
                   std::string& err) {
     // an explicit request shows even with the setting off
@@ -906,6 +1045,15 @@ bool McpHighlight(const McpForm& f, const std::string& control, const std::strin
     }
     info.set("id", JVal::number(hit->id));
     info.set("class", JVal::string(U(hit->cls)));
+    if(!IsWindowVisible(hit->wnd) && !hit->layer.IsEmpty()) {  // on another tab: open it first, like a user
+        JVal ti = JVal::object();
+        std::string te;
+        if(SelectTabForLayer(f, hit->layer, ti, te)) {
+            info.set("tab", ti);
+            McpHighlightWait(700);  // the frame on the tab label, then the control
+        } else
+            info.set("tab_error", JVal::string(te));
+    }
     if(!McpInView(hit->wnd)) {
         g_mcpHighlight = saved;
         err = Cp1251ToUtf8("элемент находится за пределами видимой части формы (или скрыт) - подсветка не показана");
