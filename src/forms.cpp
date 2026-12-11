@@ -875,12 +875,13 @@ static const McpCtrl* FindControl(const std::vector<McpCtrl>& v, const std::stri
     CString want = Fold(Utf8ToCp1251(button).c_str());
     UINT wantId = (UINT)atoi(button.c_str());
     const McpCtrl* hit = NULL;
-    for(int pass = 0; pass < 3 && !hit; pass++) {
+    for(int pass = 0; pass < 4 && !hit; pass++) {
         for(size_t i = 0; i < v.size() && !hit; i++) {
             const McpCtrl& m = v[i];
             if(pass == 0 && wantId && m.id == wantId) hit = &m;
             if(pass == 1 && !m.name.IsEmpty() && Fold(m.name) == want) hit = &m;
             if(pass == 2 && !m.title.IsEmpty() && Fold(m.title) == want) hit = &m;
+            if(pass == 3 && want.GetLength() >= 4 && !m.title.IsEmpty() && Fold(m.title).Find(want) >= 0) hit = &m;  // a part of the caption
         }
     }
     return hit;
