@@ -1048,7 +1048,7 @@ JVal McpServer::ToolsList() {
 
     p = JVal::object();
     p.set("form", Prop("string", kFormDoc));
-    p.set("control", Prop("string", "Identifier, caption or id from form_controls. Empty: whole form."));
+    p.set("control", Prop("string", "Identifier, caption or id from form_controls. Empty: whole form. \"row\": the current row of a list form (catalog list, journal)."));
     p.set("mode", Prop("string", "default: input fields get colour fill + frame, others animated frame; "
                                  "frame: frame only."));
     p.set("seconds", Prop("number", "Duration (default 2, max 30)."));

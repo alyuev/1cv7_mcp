@@ -1024,6 +1024,54 @@ bool McpSelectTab(const McpForm& f, const std::string& want, JVal& info, std::st
     return SelectTabIdx(f, tab, tabs, idx, info, err, true);
 }
 
+// ---- the current row of a list form (a catalog list, a journal): the grid is the window class "browse". It has no
+// API for rows here, so the row is found by what the user sees: the current cell is painted in the system highlight
+// colour, the band of that colour is the row (full grid width).
+static BOOL CALLBACK BrowseEnum(HWND h, LPARAM lp) {
+    char cls[32];
+    GetClassNameA(h, cls, sizeof(cls));
+    if(_stricmp(cls, "browse") != 0 || !IsWindowVisible(h)) return TRUE;
+    HWND* best = (HWND*)lp;
+    RECT a, b;
+    GetWindowRect(h, &a);
+    if(*best) GetWindowRect(*best, &b);
+    if(!*best || (a.right - a.left) * (a.bottom - a.top) > (b.right - b.left) * (b.bottom - b.top)) *best = h;
+    return TRUE;
+}
+
+static HWND FindBrowse(HWND frame) {
+    HWND best = NULL;
+    EnumChildWindows(frame, BrowseEnum, (LPARAM)&best);
+    return best;
+}
+
+// rel = the row in the grid's client coordinates
+static bool CurrentRowRect(HWND br, RECT& rel) {
+    RECT c;
+    GetClientRect(br, &c);
+    HDC dc = GetDC(br);
+    if(!dc) return false;
+    COLORREF hi = GetSysColor(COLOR_HIGHLIGHT);
+    int first = -1, last = -1;
+    for(int y = 0; y < c.bottom; y++) {
+        int n = 0;
+        for(int x = 2; x < c.right; x += 3)
+            if(GetPixel(dc, x, y) == hi) n++;
+        if(n >= 4) {
+            if(first < 0) first = y;
+            last = y;
+        } else if(first >= 0)
+            break;
+    }
+    ReleaseDC(br, dc);
+    if(first < 0) return false;
+    rel.left = 0;
+    rel.right = c.right;
+    rel.top = max(0, first - 1);
+    rel.bottom = min((int)c.bottom, last + 2);
+    return true;
+}
+
 bool McpHighlight(const McpForm& f, const std::string& control, const std::string& mode, int ms, JVal& info,
                   std::string& err) {
     // an explicit request shows even with the setting off
@@ -1034,6 +1082,22 @@ bool McpHighlight(const McpForm& f, const std::string& control, const std::strin
         g_mcpHighlight = saved;
         info.set("target", JVal::string("form"));
         return true;
+    }
+    {   // "row" / "строка": the current row of the list of this form
+        CString want = Fold(Utf8ToCp1251(control).c_str());
+        if(want == Fold("row") || want == Fold("current row") || want == Fold("строка") || want == Fold("текущая строка")) {
+            HWND br = FindBrowse(f.frame);
+            RECT rel;
+            if(!br || !CurrentRowRect(br, rel)) {
+                g_mcpHighlight = saved;
+                err = Cp1251ToUtf8("на форме нет списка с текущей строкой (или строка не видна)");
+                return false;
+            }
+            McpFlashRect(br, rel, MCP_HL_FIELD, ms);
+            g_mcpHighlight = saved;
+            info.set("target", JVal::string("row"));
+            return true;
+        }
     }
     std::vector<McpCtrl> v;
     Controls(f, v);
