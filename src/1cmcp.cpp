@@ -1187,6 +1187,7 @@ void McpLoadSettings(McpSettings& s) {
     s.banner = TRUE;
     s.bannerMenu = TRUE;
     s.confirmExit = TRUE;
+    s.dockChat = TRUE;
     s.listen = TRUE;
     CString p = McpSettingsPath();
     if(p.IsEmpty()) return;
@@ -1209,6 +1210,7 @@ void McpLoadSettings(McpSettings& s) {
     s.bannerMenu = GetPrivateProfileIntA("Server", "BannerInMenu", 1, p) != 0;
     s.confirmExit = GetPrivateProfileIntA("Server", "ConfirmExit", 1, p) != 0;
     s.listen = GetPrivateProfileIntA("Server", "Listen", 1, p) != 0;
+    s.dockChat = GetPrivateProfileIntA("Chat", "Dock", 1, p) != 0;
     GetPrivateProfileStringA("Server", "Product", "", buf, sizeof(buf), p);
     s.product = buf;
     s.product.TrimLeft();
@@ -1245,6 +1247,7 @@ BOOL McpSaveSettings(const McpSettings& s) {
            WritePrivateProfileStringA("Server", "Product", s.product.IsEmpty() ? NULL : (LPCSTR)s.product, p) &&
            WritePrivateProfileStringA("Server", "ConfirmExit", s.confirmExit ? "1" : "0", p) &&
            WritePrivateProfileStringA("Server", "Listen", s.listen ? "1" : "0", p) &&
+           WritePrivateProfileStringA("Chat", "Dock", s.dockChat ? "1" : "0", p) &&
            (McpApplyActionWindow(s.actionWindow), 1);
 }
 

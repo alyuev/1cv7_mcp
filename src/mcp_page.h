@@ -18,6 +18,7 @@ struct McpSettings {
     BOOL bannerMenu;   // the banner in the menu bar left of the badge (else centred under the toolbars)
     BOOL confirmExit;  // before the agent closes 1C: 5 s countdown with Cancel
     CString product;   // how the users call the program (the agent never names the platform); empty = McpDefaultProduct()
+    BOOL dockChat;     // the AI window may be docked to the edges of the 1C window (else a plain floating window)
     BOOL listen;       // local entry for agents on this computer (address, port, token); off: only through the MCP broker
 };
 CString McpDefaultProduct();                // the configuration synonym without the version: "Trade v4.5" -> "Trade"

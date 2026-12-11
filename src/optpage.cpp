@@ -250,6 +250,7 @@ class CMcpOptPage : public IPropertyPage {
             {IDC_COPYCMD, "Скопировать для ИИ-агента", "Copy for the AI agent", "Копирай за ИИ агента"},
             {IDC_ALLOWCODE, "Выполнять код 1С агентом", "Agent may run code", "Агентът изпълнява код"},
             {IDC_AUTOSTART, "Запускать при загрузке", "Start on load", "Стартиране при зареждане"},
+            {IDC_DOCKCHAT, "Окно ИИ пристёгивать к краям", "Dock the AI window to the edges", "Прозорецът на ИИ да се закрепва към краищата"},
             {IDC_CONFIRMEXIT, "Вопрос перед закрытием 1С", "Ask before closing", "Въпрос преди затваряне"},
             {IDC_HIGHLIGHT, "Подсветка действий на формах", "Highlight actions on forms", "Осветяване на действията"},
             {IDC_ACTIONWIN, "Окно действий ИИ", "AI actions window", "Прозорец с действия на ИИ"},
@@ -310,6 +311,7 @@ class CMcpOptPage : public IPropertyPage {
         CheckDlgButton(m_hwnd, IDC_BANNER, s.banner ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_BANNERMENU, s.bannerMenu ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_CONFIRMEXIT, s.confirmExit ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(m_hwnd, IDC_DOCKCHAT, s.dockChat ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(m_hwnd, IDC_LISTEN, s.listen ? BST_CHECKED : BST_UNCHECKED);
         EnableLocal();
         SetDlgItemTextA(m_hwnd, IDC_LOGFILE, s.logFile);
@@ -371,6 +373,7 @@ class CMcpOptPage : public IPropertyPage {
         s.banner = IsDlgButtonChecked(m_hwnd, IDC_BANNER) == BST_CHECKED;
         s.bannerMenu = IsDlgButtonChecked(m_hwnd, IDC_BANNERMENU) == BST_CHECKED;
         s.confirmExit = IsDlgButtonChecked(m_hwnd, IDC_CONFIRMEXIT) == BST_CHECKED;
+        s.dockChat = IsDlgButtonChecked(m_hwnd, IDC_DOCKCHAT) == BST_CHECKED;
         s.listen = IsDlgButtonChecked(m_hwnd, IDC_LISTEN) == BST_CHECKED;
         {
             char pb[128];
@@ -720,6 +723,7 @@ class CMcpOptPage : public IPropertyPage {
                 break;
             case IDC_ALLOWCODE:
             case IDC_AUTOSTART:
+            case IDC_DOCKCHAT:
                 if(code == BN_CLICKED) SetDirty();
                 break;
             case IDC_HIGHLIGHT:
