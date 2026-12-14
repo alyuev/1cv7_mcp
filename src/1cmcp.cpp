@@ -764,6 +764,20 @@ class CMcpHost : public McpHost {
         if(tool == "close_form") {
             McpForm f;
             std::string err;
+            const JVal& fa = args.get("form");
+            if(!fa.isNum() && fa.asStr().empty()) {  // "the active one" is a guess when several are open: name it
+                JVal all = McpFormsJson();
+                if(all.size() > 1) {
+                    JVal r = JVal::object();
+                    r.set("error", JVal::string(Cp1251ToUtf8("открыто несколько форм: укажите form (hwnd или часть "
+                                                             "заголовка) той, которую закрыть")));
+                    JVal lst = JVal::array();
+                    for(size_t i = 0; i < all.size(); i++) lst.push(FormBrief(all.at(i)));
+                    r.set("forms", lst);
+                    text = r.dump();
+                    return false;
+                }
+            }
             if(!McpFindForm(args, f, err)) {
                 text = Error(err);
                 return false;

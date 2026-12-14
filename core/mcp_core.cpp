@@ -990,7 +990,7 @@ JVal McpServer::ToolsList() {
         AddSay(p);
         list.push(Tool("close_form", "Закрыть форму",
                        "Closes an open form/table/text window like the X button (1C may ask about saving: "
-                       "then dialog_button). Returns closed.",
+                       "then dialog_button). With several forms open, form is required (hwnd or part of the title). Returns closed and after.",
                        p, "say", false));
 
         p = JVal::object();
