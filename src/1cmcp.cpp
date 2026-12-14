@@ -544,7 +544,10 @@ class CMcpHost : public McpHost {
             return ok;
         }
         if(tool == "ui_find") {
-            text = McpUiFind(args.get("text").asStr()).dump();
+            {
+                int lim = (int)args.get("limit").asNum(40);  // the broker takes the whole menu (its map) with a big limit
+                text = McpUiFind(args.get("text").asStr(), lim < 1 ? 40 : lim > 5000 ? 5000 : lim).dump();
+            }
             return true;
         }
         if(tool == "show_menu") {

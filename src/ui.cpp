@@ -162,7 +162,7 @@ static JVal ButtonJson(const Bar& b, int idx, UINT id) {
     return o;
 }
 
-JVal McpUiFind(const std::string& text) {
+JVal McpUiFind(const std::string& text, int limit) {
     CString want = FoldUi(Utf8ToCp1251(text).c_str());
     std::vector<MenuHit> items;
     MenuItems(items);
@@ -170,7 +170,7 @@ JVal McpUiFind(const std::string& text) {
     Bars(bars);
     JVal menu = JVal::array(), buttons = JVal::array();
     std::vector<UINT> seen;
-    for(size_t i = 0; i < items.size() && menu.size() < 40; i++) {
+    for(size_t i = 0; i < items.size() && (int)menu.size() < limit; i++) {
         if(FoldUi(items[i].path).Find(want) < 0) continue;
         JVal o = JVal::object();
         o.set("path", JVal::string(U(items[i].path)));

@@ -7,7 +7,7 @@
 
 // menu items whose path contains the text (with the toolbar buttons of the same command) and
 // toolbar buttons found by tooltip; plus the list of toolbars
-JVal McpUiFind(const std::string& text);
+JVal McpUiFind(const std::string& text, int limit);
 // frame the toolbar buttons of a command (command != 0), or a whole toolbar by (part of) its title
 bool McpUiHighlight(UINT command, const std::string& toolbar, int ms, JVal& out, std::string& err);
 // open the main menu down to the item (by command, or by path "Отчеты > Продажи") and frame it;

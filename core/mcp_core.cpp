@@ -1078,6 +1078,7 @@ JVal McpServer::ToolsList() {
 
     p = JVal::object();
     p.set("text", Prop("string", "Part of a menu item name or button tooltip (Продажи, Табло)."));
+    p.set("limit", Prop("number", "Most menu items to return (default 40; empty text and a big limit = the whole menu)."));
     AddWaitProps(p);
     list.push(Tool("ui_find", "Найти в интерфейсе",
                    "Finds a command in the main menu (path, code, enabled) and toolbars (toolbar, position, tooltip). "
