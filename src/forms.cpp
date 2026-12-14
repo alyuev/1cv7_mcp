@@ -1053,26 +1053,61 @@ static HWND FindBrowse(HWND frame) {
     return best;
 }
 
-// rel = the row in the grid's client coordinates
+// a colour of the screen against the system one: a session over RDP with 15/16-bit colour rounds every channel
+// (the row of the list was not found on a server base while it was found locally)
+static bool NearColor(COLORREF a, COLORREF b) {
+    if(a == CLR_INVALID) return false;
+    return abs((int)GetRValue(a) - (int)GetRValue(b)) <= 12 && abs((int)GetGValue(a) - (int)GetGValue(b)) <= 12 &&
+           abs((int)GetBValue(a) - (int)GetBValue(b)) <= 12;
+}
+
+// rel = the row in the grid's client coordinates. The grid is copied once into memory (GetPixel per pixel took
+// minutes on a list with no selected row).
 static bool CurrentRowRect(HWND br, RECT& rel) {
     RECT c;
     GetClientRect(br, &c);
+    int w = c.right, h = c.bottom;
+    if(w <= 0 || h <= 0) return false;
     HDC dc = GetDC(br);
     if(!dc) return false;
-    COLORREF hi = GetSysColor(COLOR_HIGHLIGHT);
+    HDC mem = CreateCompatibleDC(dc);
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;  // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = NULL;
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    bool ok = false;
     int first = -1, last = -1;
-    for(int y = 0; y < c.bottom; y++) {
-        int n = 0;
-        for(int x = 2; x < c.right; x += 3)
-            if(GetPixel(dc, x, y) == hi) n++;
-        if(n >= 4) {
-            if(first < 0) first = y;
-            last = y;
-        } else if(first >= 0)
-            break;
+    if(bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        BitBlt(mem, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+        GdiFlush();
+        COLORREF hi = GetSysColor(COLOR_HIGHLIGHT);
+        const DWORD* px = (const DWORD*)bits;
+        for(int y = 0; y < h; y++) {
+            int n = 0;
+            for(int x = 2; x < w; x += 3) {
+                DWORD v = px[y * w + x];  // 0x00RRGGBB
+                if(NearColor(RGB((v >> 16) & 255, (v >> 8) & 255, v & 255), hi)) n++;
+            }
+            if(n >= 4) {
+                if(first < 0) first = y;
+                last = y;
+            } else if(first >= 0)
+                break;
+        }
+        SelectObject(mem, old);
+        ok = first >= 0;
     }
+    if(bmp) DeleteObject(bmp);
+    DeleteDC(mem);
     ReleaseDC(br, dc);
-    if(first < 0) return false;
+    if(!ok) return false;
     rel.left = 0;
     rel.right = c.right;
     rel.top = max(0, first - 1);
@@ -1096,7 +1131,19 @@ bool McpHighlight(const McpForm& f, const std::string& control, const std::strin
         if(want == Fold("row") || want == Fold("current row") || want == Fold("строка") || want == Fold("текущая строка")) {
             HWND br = FindBrowse(f.frame);
             RECT rel;
-            if(!br || !CurrentRowRect(br, rel)) {
+            bool got = br && CurrentRowRect(br, rel);
+            if(br && !got) {  // a list just opened may not be painted yet, or its form is not active (no selection colour)
+                HWND mdi = GetParent(f.frame);
+                if(mdi) SendMessage(mdi, WM_MDIACTIVATE, (WPARAM)f.frame, 0);
+                SetFocus(br);
+                UpdateWindow(br);
+                for(int i = 0; i < 5 && !got; i++) {
+                    Sleep(100);
+                    UpdateWindow(br);
+                    got = CurrentRowRect(br, rel);
+                }
+            }
+            if(!got) {
                 g_mcpHighlight = saved;
                 err = Cp1251ToUtf8("на форме нет списка с текущей строкой (или строка не видна)");
                 return false;
