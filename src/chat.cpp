@@ -33,7 +33,8 @@ bool McpLinkToId(const CString& target, CString& id);
 bool McpOpenObjectId(const CString& id);
 bool McpOpenTableFile(const CString& path, const CString& title);
 bool McpBrokerAskBlocking(const std::string& textUtf8, const std::string& userUtf8, std::string& resp, std::string& err,
-                          const std::string& stopId = std::string());
+                          const std::string& stopId, const std::string& screenJson);
+std::string McpScreenBrief();  // what the user sees now (JSON, UTF-8): sent with the question
 
 enum { WM_CHAT_IN = WM_APP + 71, WM_CHAT_ASKED = WM_APP + 72 };
 enum { ID_HIST = 101, ID_INPUT = 102, ID_SEND = 103, ID_STATE = 104, ID_DLG = 105, ID_NEW = 106 };
@@ -776,13 +777,13 @@ static void Layout() {
 }
 
 struct AskJob {
-    std::string text, user;
+    std::string text, user, screen;
 };
 
 static unsigned __stdcall AskThread(void* p) {
     AskJob* j = (AskJob*)p;
     std::string resp, err;
-    bool ok = McpBrokerAskBlocking(j->text, j->user, resp, err);
+    bool ok = McpBrokerAskBlocking(j->text, j->user, resp, err, std::string(), j->screen);
     std::string* out = new std::string(ok ? resp : "!" + err);
     if(!g_rcv || !PostMessage(g_rcv, WM_CHAT_ASKED, 0, (LPARAM)out)) delete out;
     delete j;
@@ -792,7 +793,7 @@ static unsigned __stdcall AskThread(void* p) {
 static unsigned __stdcall StopThread(void* p) {
     std::string* id = (std::string*)p;
     std::string resp, err;
-    McpBrokerAskBlocking(std::string(), std::string(), resp, err, *id);
+    McpBrokerAskBlocking(std::string(), std::string(), resp, err, *id, std::string());
     delete id;
     return 0;
 }
@@ -800,7 +801,7 @@ static unsigned __stdcall StopThread(void* p) {
 static unsigned __stdcall RateThread(void* p) {
     std::string* id = (std::string*)p;
     std::string resp, err;
-    McpBrokerAskBlocking(std::string(), Cp1251ToUtf8((LPCSTR)McpUserName1C()), resp, err, *id);
+    McpBrokerAskBlocking(std::string(), Cp1251ToUtf8((LPCSTR)McpUserName1C()), resp, err, *id, std::string());
     delete id;
     return 0;
 }
@@ -1361,6 +1362,7 @@ static void SendAsk(const CString& t, const std::string& extraU) {
     AskJob* j = new AskJob;
     j->text = Cp1251ToUtf8((LPCSTR)t) + extraU;
     j->user = Cp1251ToUtf8((LPCSTR)McpUserName1C());
+    j->screen = McpScreenBrief();
     unsigned tid;
     HANDLE h = (HANDLE)_beginthreadex(NULL, 0, AskThread, j, 0, &tid);
     if(h) CloseHandle(h);

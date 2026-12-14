@@ -245,7 +245,7 @@ std::string McpBroker::OwnerFolder() {
 }
 
 bool McpBroker::Ask(const std::string& text, const std::string& user, std::string& resp, std::string& err,
-                    const std::string& stopId) {
+                    const std::string& stopId, const std::string& screenJson) {
     if(!m_thread) {
         err = "not running";
         return false;
@@ -254,6 +254,11 @@ bool McpBroker::Ask(const std::string& text, const std::string& user, std::strin
     r.set("text", JVal::string(text));
     r.set("user", JVal::string(user));
     if(!stopId.empty()) r.set("stop", JVal::string(stopId));
+    if(!screenJson.empty()) {  // the active form, its current object, recent errors: the agent sees the screen at once
+        JVal sv;
+        std::string se;
+        if(JVal::parse(screenJson, sv, se) && sv.isObj()) r.set("screen", sv);
+    }
     int st = Http("POST", "/agent/ask", r.dump(), resp, err, 20000);
     if(st != 200 && st) {
         char b[32];

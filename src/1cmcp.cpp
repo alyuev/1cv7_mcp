@@ -1023,6 +1023,68 @@ static CString EvalString(const char* expr) {
     return Utf8ToCp1251(v.get("value").asStr()).c_str();
 }
 
+// ---------------------------------------------------------------- what the user sees, sent with a question of the AI window
+// Short, for the model's first prompt (no need to call forms first): open forms (active first), the current object of the
+// active form (its presentation and ID for open_object), the newest error lines of the message window. Main thread only.
+std::string McpScreenBrief() {
+    JVal r = JVal::object();
+    try {
+        CWnd* mw = AfxGetMainWnd();
+        bool modal = mw && !::IsWindowEnabled(mw->m_hWnd);
+        JVal all = McpFormsJson();
+        JVal forms = JVal::array();
+        for(size_t i = 0; i < all.size() && forms.size() < 6; i++) {
+            const JVal& f = all.at(i);
+            if(f.get("hidden").asBool(false)) continue;
+            JVal o = JVal::object();
+            o.set("title", f.get("title"));
+            if(f.has("type")) o.set("type", f.get("type"));
+            else o.set("kind", f.get("kind"));
+            if(f.get("active").asBool(false)) o.set("active", JVal::boolean(true));
+            if(f.get("choice_mode").asBool(false)) o.set("choice_mode", JVal::boolean(true));
+            forms.push(o);
+        }
+        r.set("forms", forms);
+        McpForm f;
+        std::string err;
+        if(!modal && McpFindForm(JVal::object(), f, err) && IsWindowVisible(f.frame)) {
+            const char* expr = (f.kind == "Документ" || f.kind == "Журнал") ? "ТекущийДокумент()" :
+                               f.kind == "Справочник" ? "ТекущийЭлемент()" : NULL;
+            CBLContext* ctx = expr ? McpFormContext(f) : NULL;
+            std::string json;
+            if(ctx && g_host.RunModule(std::string("МсрТек = ") + expr + ";\r\n"
+                                       "Если ПустоеЗначение(МсрТек) = 0 Тогда\r\n"
+                                       "  Результат = Строка(МсрТек) + Симв(1) + ЗначениеВСтрокуВнутр(МсрТек);\r\n"
+                                       "КонецЕсли;\r\n",
+                                       0, json, ctx, McpFormModule(f))) {
+                JVal v;
+                std::string pe;
+                if(JVal::parse(json, v, pe)) {
+                    std::string s = Utf8ToCp1251(v.get("result").get("value").asStr());
+                    size_t c = s.find('\x01');
+                    if(c != std::string::npos) {
+                        std::string pres = s.substr(0, c), id;
+                        if(pres.size() > 150) pres = pres.substr(0, 150) + "...";
+                        r.set("current", JVal::string(Cp1251ToUtf8(pres)));
+                        if(InternalToId(s.substr(c + 1), id)) r.set("current_id", JVal::string(Cp1251ToUtf8(id)));
+                    }
+                }
+            }
+        }
+        if(modal) r.set("modal", JVal::boolean(true));
+        int total = MsgLineCount();
+        JVal errors, lines;
+        MsgPick(total > 30 ? total - 30 : 0, 30, false, errors, lines);
+        if(errors.size()) {
+            JVal last = JVal::array();
+            for(size_t k = errors.size() > 3 ? errors.size() - 3 : 0; k < errors.size(); k++) last.push(errors.at(k));
+            r.set("recent_errors", last);
+        }
+    } catch(...) {
+    }
+    return r.dump();
+}
+
 static CString RandomToken() {
     // RtlGenRandom (advapi32!SystemFunction036): VC6 headers have no wincrypt without _WIN32_WINNT
     typedef BOOLEAN(WINAPI * PGenRandom)(PVOID, ULONG);
@@ -1877,13 +1939,13 @@ CString McpUserName1C() {
 }
 
 bool McpBrokerAskBlocking(const std::string& text, const std::string& user, std::string& resp, std::string& err,
-                          const std::string& stopId) {
+                          const std::string& stopId, const std::string& screen) {
     McpBroker* b = g_broker;
     if(!b) {
         err = "broker is off";
         return false;
     }
-    return b->Ask(text, user, resp, err, stopId);
+    return b->Ask(text, user, resp, err, stopId, screen);
 }
 
 // Runs once in the 1C main thread right after the DLL is loaded (posted from DllMain):
