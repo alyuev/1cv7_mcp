@@ -326,12 +326,16 @@ static void PutTable(const std::vector<CString>& lines) {
     CString rtf = "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}\\fs18 ";
     for(i = 0; i < rows.size(); i++) {
         rtf += "\\trowd\\trgaph70\\trleft0";
+        // a row with a cross (U+2718, U+274C) is a failed one: pale pink, like the header is grey
+        bool bad = false;
+        for(k = 0; i > 0 && k < rows[i].size(); k++)
+            if(rows[i][k].Find("\xE2\x9C\x98") >= 0 || rows[i][k].Find("\xE2\x9D\x8C") >= 0) bad = true;
         int x = 0;
         for(k = 0; k < nc; k++) {
             x += 140 + (w[k] > 50 ? 50 : w[k]) * 105;
             CString cx;
             cx.Format("\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10%s\\cellx%d",
-                      i == 0 ? "\\clshdng10000\\clcfpat2\\clcbpat2" : "", x);
+                      i == 0 ? "\\clshdng10000\\clcfpat2\\clcbpat2" : bad ? "\\clshdng10000\\clcfpat3\\clcbpat3" : "", x);
             rtf += cx;
         }
         for(k = 0; k < nc; k++) {
@@ -346,7 +350,7 @@ static void PutTable(const std::vector<CString>& lines) {
     rtf += "\\pard}";
     // colour 2 of the header: a colour table
     rtf.Replace("{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}",
-                "{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}{\\colortbl;\\red20\\green20\\blue20;\\red232\\green232\\blue240;}");
+                "{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}{\\colortbl;\\red20\\green20\\blue20;\\red232\\green232\\blue240;\\red255\\green222\\blue228;}");
     LONG a = HistEnd();
     CHARRANGE cr = {a, a};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
