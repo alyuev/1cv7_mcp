@@ -895,7 +895,8 @@ JVal McpServer::ToolsList() {
     p.set("hwnd", Prop("string", "Dialog window (default: active modal)."));
     list.push(Tool("dialog_button", "Нажать кнопку в диалоге",
                    "Presses a button in a modal 1C window to free 1C. Button names: buttons field of a pending task, "
-                   "status, screen. Does not wait; fetch the task result with get_task. A window with no buttons listed "
+                   "status, screen. Waits up to 3 s: returns the result of the task the window held (task), or the next modal "
+                   "window with its buttons. A window with no buttons listed "
                    "(Internet Explorer \"Script Error\", HTML mail editor): pass its label (sent as Alt+first letter, e.g. No), "
                    "\"Esc\", \"Enter\" or \"close\" (closes the window like its X). Never send or confirm what the window offers to send.",
                    p, "button", false));
@@ -944,7 +945,7 @@ JVal McpServer::ToolsList() {
         }
         list.push(Tool("press_button", "Нажать кнопку формы",
                        "Presses a form button/checkbox like a mouse click (runs its formula). Skips hidden/disabled. "
-                       "Returns new messages and form_closed.",
+                       "Returns new messages, form_closed and after (active form, forms opened/closed).",
                        p, "button,say", false));
 
         p = JVal::object();
@@ -1175,6 +1176,14 @@ JVal McpServer::CallTool(const std::string& name, const JVal& args, bool& isErro
 bool McpServer::IsModal() const {
     if(!m_cfg.mainWnd || !IsWindow(m_cfg.mainWnd)) return false;
     return !IsWindowEnabled(m_cfg.mainWnd);
+}
+
+// a modal window is really up: the main window is disabled AND its dialog is visible (1C disables the main window for
+// a moment while it opens a form, before any dialog exists)
+bool McpServer::ModalShown() const {
+    if(!IsModal()) return false;
+    HWND pop = GetLastActivePopup(m_cfg.mainWnd);
+    return pop && pop != m_cfg.mainWnd && IsWindowVisible(pop);
 }
 
 std::string McpServer::ModalText() const {
@@ -1615,8 +1624,62 @@ std::string McpServer::ToolDialogButton(const JVal& args, bool& isError) {
         return "кнопка не найдена. Доступные кнопки: " + seen;
     }
     std::string btnText = WndText(btn), dlgText = WndText(dlg);  // read before the dialog closes
+    EnterCriticalSection(&m_cs);
+    int held = m_runningTask;  // the task the dialog holds: its result comes right in this answer
+    LeaveCriticalSection(&m_cs);
     PostMessageW(btn, BM_CLICK, 0, 0);
-    return "нажата кнопка \"" + btnText + "\" в окне \"" + dlgText + "\"";
+    return AfterDialog(dlg, "нажата кнопка \"" + btnText + "\" в окне \"" + dlgText + "\"", held);
+}
+
+// After a button of a modal window: wait up to 3 s until the window is gone and either the task it held has
+// finished or the next modal window is up, then say which (with the task's result or the new window's buttons).
+std::string McpServer::AfterDialog(HWND dlg, const std::string& done, int held) {
+    JVal r = JVal::object();
+    r.set("done", JVal::string(done));
+    DWORD t0 = GetTickCount();
+    bool gone = false, finished = false;
+    while(GetTickCount() - t0 < 3000) {
+        Sleep(100);
+        gone = !IsWindow(dlg) || !IsWindowVisible(dlg);
+        if(!gone) continue;
+        if(held) {
+            EnterCriticalSection(&m_cs);
+            McpTask* t = FindTask(held);
+            finished = !t || t->state >= TS_DONE;
+            LeaveCriticalSection(&m_cs);
+        }
+        if(!held || finished || (ModalShown() && GetLastActivePopup(m_cfg.mainWnd) != dlg)) break;
+    }
+    r.set("window_closed", JVal::boolean(gone));
+    if(held && finished) {
+        EnterCriticalSection(&m_cs);
+        McpTask* t = FindTask(held);
+        std::string txt = t ? t->text : std::string();
+        bool err = t && t->state != TS_DONE;
+        LeaveCriticalSection(&m_cs);
+        JVal tv;
+        std::string pe;
+        JVal task = JVal::object();
+        task.set("task_id", JVal::number(held));
+        task.set("state", JVal::string(err ? "error" : "done"));
+        if(JVal::parse(txt, tv, pe)) task.set("result", tv);
+        else task.set("result", JVal::string(txt));
+        r.set("task", task);
+    } else if(held) {
+        r.set("task_id", JVal::number(held));
+    }
+    if(ModalShown()) {  // the next window (or the same one, still open)
+        JVal m;
+        std::string pe;
+        if(JVal::parse(AddModalInfo("{}"), m, pe)) {
+            r.set("modal_window", m.get("modal_window"));
+            r.set("buttons", m.get("buttons"));
+        }
+        r.set("hint", JVal::string("Открыто модальное окно: нажмите одну из кнопок (buttons) через dialog_button."));
+    } else if(held && !finished) {
+        r.set("hint", JVal::string("Окно закрыто, задача ещё выполняется: заберите результат через get_task."));
+    }
+    return r.dump();
 }
 
 // ---------------- tasks ----------------
@@ -1687,7 +1750,20 @@ std::string McpServer::Run1C(const std::string& tool, const JVal& args, bool& is
     LeaveCriticalSection(&m_cs);
 
     m_host->Wake();
-    WaitForSingleObject(ev, WaitMs(args, 30));
+    // wait for the task, but not the whole wait_seconds when it has opened a modal window (Вопрос, Предупреждение):
+    // the agent gets its text and buttons at once (a window that stays 0.3 s, not one that flashes)
+    bool wasModal = IsModal();
+    DWORD total = WaitMs(args, 30), t0 = GetTickCount(), modalSince = 0;
+    for(;;) {
+        DWORD spent = GetTickCount() - t0;
+        if(spent >= total) break;
+        if(WaitForSingleObject(ev, total - spent < 100 ? total - spent : 100) == WAIT_OBJECT_0) break;
+        if(!wasModal && ModalShown()) {
+            if(!modalSince) modalSince = GetTickCount();
+            else if(GetTickCount() - modalSince >= 300) break;
+        } else
+            modalSince = 0;
+    }
 
     EnterCriticalSection(&m_cs);
     std::string text;

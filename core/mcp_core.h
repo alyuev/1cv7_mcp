@@ -103,6 +103,7 @@ class McpServer {
     std::string ToolReadLog(const JVal& args, bool& isError);
     std::string ToolGetTask(const JVal& args, bool& isError, bool& pending);
     std::string ToolDialogButton(const JVal& args, bool& isError);
+    std::string AfterDialog(HWND dlg, const std::string& done, int held);  // JSON: what followed a dialog button
 
     // 1C tools: queue for the main thread and wait
     std::string Run1C(const std::string& tool, const JVal& args, bool& isError, bool& pending);
@@ -113,6 +114,7 @@ class McpServer {
     McpTask* FindTask(int id);
     void PruneTasks();
     bool IsModal() const;
+    bool ModalShown() const;  // IsModal and its dialog is visible
     std::string ModalText() const;
     // call log: "time | 1C user@computer #pid | MCP session | text", always in Russian
     void Audit(const std::string& sess, const std::string& line);

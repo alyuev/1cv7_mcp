@@ -417,7 +417,69 @@ class CMcpHost : public McpHost {
         return false;
     }
 
+    // What an action changed on the screen, added to its result as "after": forms opened and closed, the active form,
+    // a modal window. The agent needs no forms/screen call after a click. Code that changed nothing gets no block.
+    static bool ActionTool(const std::string& t) {
+        return t == "press_button" || t == "system_command" || t == "open_object" || t == "set_value" ||
+               t == "close_form" || t == "call_form_procedure" || t == "press_keys" || t == "select_tab" || t == "run_code";
+    }
+    static JVal FormBrief(const JVal& f) {
+        JVal o = JVal::object();
+        o.set("title", f.get("title"));
+        if(f.has("type")) o.set("type", f.get("type"));
+        else o.set("kind", f.get("kind"));
+        o.set("hwnd", f.get("hwnd"));
+        return o;
+    }
+    static void AddAfter(const std::string& tool, const JVal& before, std::string& text) {
+        JVal r;
+        std::string pe;
+        if(!JVal::parse(text, r, pe) || !r.isObj()) return;
+        JVal now = McpFormsJson();
+        JVal opened = JVal::array(), closed = JVal::array();
+        std::string actB, actN;
+        JVal act;
+        for(size_t i = 0; i < now.size(); i++) {
+            const JVal& f = now.at(i);
+            std::string h = f.get("hwnd").asStr();
+            if(f.get("active").asBool(false)) { actN = h; act = FormBrief(f); }
+            bool was = false;
+            for(size_t k = 0; k < before.size() && !was; k++) was = before.at(k).get("hwnd").asStr() == h;
+            if(!was) opened.push(FormBrief(f));
+        }
+        for(size_t k = 0; k < before.size(); k++) {
+            const JVal& f = before.at(k);
+            if(f.get("active").asBool(false)) actB = f.get("hwnd").asStr();
+            bool is = false;
+            for(size_t i = 0; i < now.size() && !is; i++) is = now.at(i).get("hwnd").asStr() == f.get("hwnd").asStr();
+            if(!is) closed.push(f.get("title"));
+        }
+        CWnd* mw = AfxGetMainWnd();
+        bool modal = mw && !::IsWindowEnabled(mw->m_hWnd);
+        if(!opened.size() && !closed.size() && actB == actN && !modal && tool == "run_code") return;
+        JVal a = JVal::object();
+        if(act.isObj()) a.set("active_form", act);
+        else a.set("active_form", JVal::string(Cp1251ToUtf8("нет открытых форм")));
+        if(actB != actN) a.set("active_changed", JVal::boolean(true));
+        if(opened.size()) a.set("opened", opened);
+        if(closed.size()) a.set("closed", closed);
+        if(modal) a.set("modal", JVal::boolean(true));
+        r.set("after", a);
+        text = r.dump();
+    }
+
     virtual bool RunTool(const std::string& tool, const JVal& args, std::string& text) {
+        if(!ActionTool(tool)) return RunToolBody(tool, args, text);
+        JVal before = McpFormsJson();
+        bool ok = RunToolBody(tool, args, text);
+        try {
+            AddAfter(tool, before, text);
+        } catch(...) {
+        }
+        return ok;
+    }
+
+    bool RunToolBody(const std::string& tool, const JVal& args, std::string& text) {
         SayScope say(args.get("say").asStr());
         NoticeScope notice(tool, args);
         if(tool == "eval") {
