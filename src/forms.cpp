@@ -162,12 +162,19 @@ bool McpFindForm(const JVal& args, McpForm& f, std::string& err) {
         return false;
     }
     CString want = Fold(Utf8ToCp1251(key).c_str());
-    for(size_t i = 0; i < v.size(); i++) {
-        if(Fold(v[i].title).Find(want) >= 0 || Fold(v[i].fullType).Find(want) >= 0 || Fold(v[i].path).Find(want) >= 0) {
-            f = v[i];
-            return true;
+    // the title said in full first, then a part of a title, then the type: "Клиенты" is the list titled so, not
+    // the card of type Справочник.Клиенты.Форма that happens to be active
+    for(int pass = 0; pass < 3; pass++)
+        for(size_t i = 0; i < v.size(); i++) {
+            CString ti = Fold(v[i].title);
+            ti.TrimRight();
+            if(pass == 0 ? ti == want
+                         : pass == 1 ? ti.Find(want) >= 0
+                                     : Fold(v[i].fullType).Find(want) >= 0 || Fold(v[i].path).Find(want) >= 0) {
+                f = v[i];
+                return true;
+            }
         }
-    }
     err = Cp1251ToUtf8("не найдена открытая форма \"") + key + Cp1251ToUtf8("\", см. forms");
     return false;
 }
