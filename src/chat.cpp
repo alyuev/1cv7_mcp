@@ -1535,6 +1535,11 @@ static LRESULT CALLBACK ChatProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             int i = LOWORD(wp) == ID_NEW ? 0 : (int)SendMessage(g_dlg, CB_GETCURSEL, 0, 0);
             if(i <= 0 || i >= (int)g_dlgFiles.size()) NewDialog();
             else OpenDialog(g_dlgFiles[i]);
+            {  // the model of the broker starts a new conversation too (an old dialog shown is not in its memory either)
+                unsigned tid;
+                HANDLE h = (HANDLE)_beginthreadex(NULL, 0, RateThread, new std::string("reset"), 0, &tid);
+                if(h) CloseHandle(h);
+            }
             SetFocus(g_input);
             return 0;
         }
