@@ -457,7 +457,7 @@ static void AppendU(const CString& who, const CString& text, const CString& agen
         SendMessage(g_hist, EM_EXGETSEL, 0, (LPARAM)&cr);
         ChatLink l;
         l.from = cr.cpMin;
-        l.to = l.from + 2;  // "AI"
+        l.to = l.from + U8Len(who);  // the whole header "AI, 11:43, за 13 с": two letters were too small to find
         l.id = "#agent:" + agentU;
         g_links.push_back(l);
     }
