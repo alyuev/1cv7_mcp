@@ -348,10 +348,7 @@ class CMcpHost : public McpHost {
         CWnd* mw = AfxGetMainWnd();
         if(!mw || say.empty()) return;
         McpSay(g_mcpBanner ? std::string() : say);  // with the banner by the badge the same words would be shown twice
-        bool saved = g_mcpHighlight;
-        g_mcpHighlight = true;
-        McpFlash(mw->m_hWnd, MCP_HL_FORM, 2500);
-        g_mcpHighlight = saved;
+        McpNote(mw->m_hWnd, 2500);  // no frame around the whole program
     }
 
     // banner text for code without say: not the code itself (it does not fit and says little) - just "Runs 1C code";
@@ -501,7 +498,7 @@ class CMcpHost : public McpHost {
                     return false;
                 }
                 fm = McpFormModule(f);
-                McpFlash(f.frame, MCP_HL_FORM, 1500);
+                McpFlashForm(f.frame, 1500);
             }
             std::string code = Utf8ToCp1251(args.get("code").asStr());
             bool exiting = McpIsExitCode(code);
@@ -692,7 +689,7 @@ class CMcpHost : public McpHost {
             if(open) {
                 McpForm nf;
                 std::string e2;
-                if(McpFindForm(JVal::object(), nf, e2)) McpFlash(nf.frame, MCP_HL_FORM, 1500);
+                if(McpFindForm(JVal::object(), nf, e2)) McpFlashForm(nf.frame, 1500);
             }
             if(rr.has("messages")) r.set("messages", rr.get("messages"));
             text = r.dump();
@@ -751,7 +748,7 @@ class CMcpHost : public McpHost {
                 return false;
             }
             r.set("form", McpFormJson(f));
-            McpFlash(f.frame, MCP_HL_FORM, 1200);
+            if(g_mcpHighlight) McpNote(f.frame, 1200);  // reading: no frame
             bool ok = McpReadTable(f, (int)args.get("from_row").asNum(1), (int)args.get("max_rows").asNum(200),
                                    (int)args.get("max_columns").asNum(50), r, err);
             if(!ok) r.set("error", JVal::string(err));
@@ -851,7 +848,7 @@ class CMcpHost : public McpHost {
             bool ok;
             if(tool == "call_form_procedure") {
                 r.set("form", McpFormJson(f));
-                McpFlash(f.frame, MCP_HL_FORM, 1500);
+                McpFlashForm(f.frame, 1500);
                 ok = McpCallFormProc(f, args.get("name").asStr(), args.get("args"), r, err);
             } else if(tool == "press_button") {
                 r.set("form", McpFormJson(f));

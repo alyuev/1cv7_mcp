@@ -55,6 +55,8 @@ enum { MCP_HL_ACTION = 0, MCP_HL_FORM = 1, MCP_HL_FIELD = 2 };  // orange-red / 
 // animated frame around a window (no-op when the setting is off); returns an id for McpFlashRestart
 bool McpInView(HWND wnd);  // visible and entirely inside every ancestor's client area
 int McpFlash(HWND target, int style, int ms);
+int McpFlashForm(HWND frame, int ms);  // whole form: a frame at the first action only, then just the note (say)
+int McpNote(HWND target, int ms);      // the note (say) without a frame
 void McpFlashRestart(int id);  // start the pulse/fade again (after a long action)
 // the agent's words (UTF-8) shown in a callout next to the NEXT highlight (frame) - the "say" argument
 void McpSay(const std::string& utf8);

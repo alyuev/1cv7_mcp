@@ -675,7 +675,7 @@ static void PlaceTip(HlItem& it, const RECT& tg, int& x, int& y) {
 static bool HlStep(HlItem& it, DWORD now) {
     int t = (int)(now - it.start);
     if(t >= it.ms || (!it.hasAbs && (!it.target || !IsWindow(it.target)))) return false;
-    if(!it.strips[0]) return true;  // colour only
+    if(!it.strips[0] && !it.tip) return true;  // colour only
     const HlStyle& st = kStyles[it.style];
     if(!it.hasAbs && !IsWindowVisible(it.target)) {
         for(int i = 0; i < 4; i++) ShowWindow(it.strips[i], SW_HIDE);
@@ -722,6 +722,7 @@ static bool HlStep(HlItem& it, DWORD now) {
     }
     for(int i = 0; i < 4; i++) {
         HWND s = it.strips[i];
+        if(!s) break;  // a note without a frame
         SetWindowLong(s, GWL_USERDATA, (LONG)col);
         if(LayeredFn()) LayeredFn()(s, 0, alpha, LWA_ALPHA);
         SetWindowPos(s, it.hasAbs ? HWND_TOPMOST : HWND_TOP, pos[i][0], pos[i][1], pos[i][2], pos[i][3],
@@ -789,7 +790,7 @@ static int HlAdd(HlItem& it, int ms) {
                 GetWindowRect(it.target, &to);
             ok = true;
         }
-        if(ok) McpFlyFromBadge(to);
+        if(ok && (it.strips[0] || it.ctl)) McpFlyFromBadge(to);  // not for a note without a frame
     }
     it.id = g_hlNextId++;
     it.start = GetTickCount();
@@ -810,6 +811,33 @@ int McpFlash(HWND target, int style, int ms) {
     it.style = style;
     for(int i = 0; i < 4; i++) it.strips[i] = Strip(owner);
     return HlAdd(it, ms);
+}
+
+// the agent's words at a window without a frame around it; nothing when there are no words
+int McpNote(HWND target, int ms) {
+    if(g_say.empty() || !target || !IsWindow(target) || !IsWindowVisible(target)) return 0;
+    HlItem it;
+    memset(&it, 0, sizeof(it));
+    it.target = target;
+    it.style = MCP_HL_FORM;
+    return HlAdd(it, ms);
+}
+
+// A frame around a whole form only says "the agent works here": once per form, at the first action in it.
+// Later actions show just their words (say); fields, buttons and tabs have frames of their own.
+int McpFlashForm(HWND frame, int ms) {
+    static std::vector<HWND> shown;
+    for(size_t i = 0; i < shown.size();) {  // a closed form: its handle may be given to a new window
+        if(!IsWindow(shown[i])) {
+            shown.erase(shown.begin() + i);
+            continue;
+        }
+        if(shown[i] == frame) return g_mcpHighlight ? McpNote(frame, ms) : 0;
+        i++;
+    }
+    int id = McpFlash(frame, MCP_HL_FORM, ms);
+    if(id) shown.push_back(frame);
+    return id;
 }
 
 // a rectangle inside a window (client coordinates) - follows the window
@@ -1273,12 +1301,10 @@ bool McpCloseForm(const McpForm& f, std::string& err, JVal& info) {
         err = Cp1251ToUtf8("окно формы уже закрыто");
         return false;
     }
-    int hl = McpFlash(fr, MCP_HL_ACTION, 900);
     // WM_CLOSE = the X button of the window: a table/text/form is closed by 1C itself, with its own
     // question about saving when something was changed (a modal window then makes the task pending)
     SendMessage(fr, WM_CLOSE, 0, 0);
     bool closed = !IsWindow(fr);
-    if(!closed) McpFlashRestart(hl);
     info.set("closed", JVal::boolean(closed));
     if(!closed) {
         err = Cp1251ToUtf8("форма не закрылась: 1С не дала закрыть окно (отказ от сохранения или вопрос; см. status)");
