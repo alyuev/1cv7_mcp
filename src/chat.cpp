@@ -1422,6 +1422,10 @@ static LRESULT CALLBACK InputProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         PasteUnicode(h);
         return 0;
     }
+    if(msg == WM_KEYDOWN && wp == VK_RETURN && (GetKeyState(VK_CONTROL) & 0x8000)) {  // Ctrl+Enter: a new line
+        SendMessageA(h, EM_REPLACESEL, TRUE, (LPARAM)"\r\n");
+        return 0;
+    }
     if(msg == WM_KEYDOWN && wp == VK_RETURN && !(GetKeyState(VK_SHIFT) & 0x8000)) {
         Send();
         return 0;
@@ -1852,11 +1856,11 @@ static void Create() {
     g_inputProc = (WNDPROC)SetWindowLong(g_input, GWL_WNDPROC, (LONG)InputProc);
     g_histProc = (WNDPROC)SetWindowLong(g_hist, GWL_WNDPROC, (LONG)HistProc);
     if(!g_keyHook) g_keyHook = SetWindowsHookEx(WH_GETMESSAGE, KeyHook, NULL, GetCurrentThreadId());
-    g_welcome = (McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter - новая строка). Запрос выполнит "
+    g_welcome = (McpTr("Напишите, что сделать в этой базе, и нажмите Enter (Shift+Enter или Ctrl+Enter - новая строка). Запрос выполнит "
                      "ИИ-агент, который слушает запросы этой базы.",
-                     "Write what to do in this base and press Enter (Shift+Enter - new line). An AI agent that listens to this "
+                     "Write what to do in this base and press Enter (Shift+Enter or Ctrl+Enter - new line). An AI agent that listens to this "
                      "base will do it.",
-                     "Напишете какво да се направи в тази база и натиснете Enter (Shift+Enter - нов ред). Заявката ще изпълни "
+                     "Напишете какво да се направи в тази база и натиснете Enter (Shift+Enter или Ctrl+Enter - нов ред). Заявката ще изпълни "
                      "ИИ агент, който слуша заявките на тази база."));
     Append("", g_welcome);
     DeleteOldDialogs();
