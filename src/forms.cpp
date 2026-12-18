@@ -421,7 +421,7 @@ std::string McpPendingSay() { return g_say; }
 
 // The note is a rounded body with a tail (TIPT px) pointing at the target. The window is the body plus TIPT on
 // every side; its region is the body united with the tail. side: 0 = body right of the target (tail on its
-// left edge), 1 = left, 2 = below, 3 = above; tp = offset of the tail along that edge.
+// left edge), 1 = left, 2 = below, 3 = above, 4 = no tail; tp = offset of the tail along that edge.
 static const int TIPT = 10;
 static void TipTail(int bw, int bh, int side, int tp, POINT* q) {
     const int T = TIPT, hw = 7;
@@ -429,6 +429,7 @@ static void TipTail(int bw, int bh, int side, int tp, POINT* q) {
     case 0: q[0].x = 0; q[0].y = T + tp; q[1].x = T; q[1].y = T + tp - hw; q[2].x = T; q[2].y = T + tp + hw; break;
     case 1: q[0].x = 2 * T + bw - 1; q[0].y = T + tp; q[1].x = T + bw; q[1].y = T + tp - hw; q[2].x = T + bw; q[2].y = T + tp + hw; break;
     case 2: q[0].x = T + tp; q[0].y = 0; q[1].x = T + tp - hw; q[1].y = T; q[2].x = T + tp + hw; q[2].y = T; break;
+    case 4: q[0].x = q[1].x = q[2].x = T; q[0].y = q[1].y = q[2].y = T; break;  // no tail
     default: q[0].x = T + tp; q[0].y = 2 * T + bh - 1; q[1].x = T + tp - hw; q[1].y = T + bh; q[2].x = T + tp + hw; q[2].y = T + bh; break;
     }
 }
@@ -437,9 +438,11 @@ static void TipShape(HWND h) {
     POINT q[3];
     TipTail(bw, bh, (int)GetProp(h, "side"), (int)GetProp(h, "tp"), q);
     HRGN body = CreateRoundRectRgn(TIPT, TIPT, TIPT + bw + 1, TIPT + bh + 1, 11, 11);
-    HRGN tri = CreatePolygonRgn(q, 3, ALTERNATE);
-    CombineRgn(body, body, tri, RGN_OR);
-    DeleteObject(tri);
+    if((int)GetProp(h, "side") != 4) {  // side 4: a note without a tail
+        HRGN tri = CreatePolygonRgn(q, 3, ALTERNATE);
+        CombineRgn(body, body, tri, RGN_OR);
+        DeleteObject(tri);
+    }
     SetWindowRgn(h, body, TRUE);  // the system owns the region now
 }
 static void TipSetSide(HWND h, int side, int tp) {
@@ -463,7 +466,7 @@ static LRESULT CALLBACK TipProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         HPEN pen = CreatePen(PS_SOLID, 2, RGB(226, 120, 0));
         HGDIOBJ ob = SelectObject(dc, bg), op = SelectObject(dc, pen);
         RoundRect(dc, r.left + 1, r.top + 1, r.right, r.bottom, 10, 10);
-        {  // the tail: fill (hides the frame at its base), then only its two sides
+        if(side != 4) {  // the tail: fill (hides the frame at its base), then only its two sides
             POINT q[3];
             TipTail(bw, bh, side, tp, q);
             HGDIOBJ np = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -580,12 +583,95 @@ static bool FitsInAncestors(HWND start, const RECT& r) {
     return vis.left <= r.left + 2 && vis.top <= r.top + 2 && vis.right >= r.right - 2 && vis.bottom >= r.bottom - 2;
 }
 
+// the part of r (screen) that the ancestors' client areas leave in view, up to the main frame; false - none
+static bool VisiblePart(HWND start, const RECT& r, RECT& vis) {
+    vis = r;
+    HWND mainFrame = GetMainFrame() ? GetMainFrame()->m_hWnd : NULL;
+    for(HWND w = start; w; w = GetParent(w)) {
+        RECT cl;
+        GetClientRect(w, &cl);
+        POINT o = {0, 0};
+        ClientToScreen(w, &o);
+        OffsetRect(&cl, o.x, o.y);
+        if(!IntersectRect(&vis, &vis, &cl)) return false;
+        if(w == mainFrame) break;
+    }
+    return true;
+}
+
+// a whole form (or the main window): its note goes under the title bar or, without a tail, into its visible part
+static bool IsWholeWindow(const HlItem& it) { return !it.hasAbs && !it.hasRel && it.style == MCP_HL_FORM; }
+
 // is a control of a form really in view
 bool McpInView(HWND wnd) {
     if(!wnd || !IsWindow(wnd) || !IsWindowVisible(wnd)) return false;
     RECT r;
     GetWindowRect(wnd, &r);
     return FitsInAncestors(GetParent(wnd), r);
+}
+
+// The visible part of the title bar of a top-level-like window (a form), or false when it is not in view: no
+// caption, maximized (the MDI title merges with the main window), minimized, pushed under the toolbars / off the
+// work area (cut by the ancestors' client areas and the monitor), too narrow, or covered by another window.
+static bool TitleVisible(HWND w, const RECT& scr, RECT& vis) {
+    if(!w || !IsWindow(w)) return false;
+    LONG st = GetWindowLong(w, GWL_STYLE), ex = GetWindowLong(w, GWL_EXSTYLE);
+    if((st & WS_CAPTION) != WS_CAPTION || IsZoomed(w) || IsIconic(w)) return false;
+    bool thick = (st & WS_THICKFRAME) != 0;
+    int fx = GetSystemMetrics(thick ? SM_CXSIZEFRAME : SM_CXFIXEDFRAME);
+    int fy = GetSystemMetrics(thick ? SM_CYSIZEFRAME : SM_CYFIXEDFRAME);
+    int ch = GetSystemMetrics((ex & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
+    RECT wr;
+    GetWindowRect(w, &wr);
+    RECT t = {wr.left + fx, wr.top + fy, wr.right - fx, wr.top + fy + ch};
+    if(st & WS_SYSMENU) {  // the tail points at the text of the title, not at the icon or the min/max/close buttons
+        bool tool = (ex & WS_EX_TOOLWINDOW) != 0;
+        int bwid = GetSystemMetrics(tool ? SM_CXSMSIZE : SM_CXSIZE);
+        int nb = tool ? 1 : 1 + (((st & WS_MINIMIZEBOX) || (st & WS_MAXIMIZEBOX)) ? 2 : 0);
+        t.right -= nb * bwid + 6;
+        if(!tool) t.left += GetSystemMetrics(SM_CXSMICON) + 6;
+    }
+    if(t.right <= t.left || ch <= 0) return false;
+    vis = t;
+    HWND mainFrame = GetMainFrame() ? GetMainFrame()->m_hWnd : NULL;
+    for(HWND a = GetParent(w); a; a = GetParent(a)) {
+        RECT cl;
+        GetClientRect(a, &cl);
+        POINT o = {0, 0};
+        ClientToScreen(a, &o);
+        OffsetRect(&cl, o.x, o.y);
+        if(!IntersectRect(&vis, &vis, &cl)) return false;
+        if(a == mainFrame) break;
+    }
+    if(!IntersectRect(&vis, &vis, &scr)) return false;
+    if(vis.top > t.top || vis.bottom < t.bottom || vis.right - vis.left < 80) return false;
+    return true;
+}
+
+// The note under the title bar, its tail pointing into the visible part of the title. bx, by = the body's corner.
+static bool PlaceUnderTitle(HWND w, const RECT& scr, int bw, int bh, int& bx, int& by, int& tp) {
+    const int T = TIPT;
+    RECT vis;
+    if(!TitleVisible(w, scr, vis)) return false;
+    int my = (vis.top + vis.bottom) / 2;
+    for(int c = 0; c < 2; c++) {
+        int want = c == 0 ? vis.right - 30 : (vis.left + vis.right) / 2;  // right part first, then the middle
+        want = max((int)vis.left + 12, min(want, (int)vis.right - 12));
+        int x0 = max((int)scr.left + T, min(want + 20 - bw, (int)scr.right - bw - T));
+        int p = max(10, min(want - x0, bw - 10));
+        int tipx = x0 + p;
+        if(tipx < vis.left + 12 || tipx > vis.right - 12) continue;
+        int y0 = vis.bottom + 2 + T;
+        if(y0 - T < scr.top || y0 + bh + T > scr.bottom || x0 - T < scr.left || x0 + bw + T > scr.right) continue;
+        POINT pt = {tipx, my};
+        HWND hit = WindowFromPoint(pt);
+        if(hit != w && !(hit && IsChild(w, hit))) continue;
+        bx = x0;
+        by = y0;
+        tp = p;
+        return true;
+    }
+    return false;
 }
 
 // Where the note goes: beside the target (right, below, left, above), inside the screen and clear of the notes
@@ -627,14 +713,24 @@ static void PlaceTip(HlItem& it, const RECT& tg, int& x, int& y) {
         if(mon && gi && gi(mon, &mi)) scr = mi.rcWork;
     }
     int best = -1, bx = 0, by = 0, fit = -1, fx = 0, fy = 0;
-    if((tg.right - tg.left) * 2 > scr.right - scr.left && (tg.bottom - tg.top) * 2 > scr.bottom - scr.top) {
-        // a big target (the whole main window): beside it is off the window or the screen - inside, top right
-        best = 2;
+    if(IsWholeWindow(it) ||
+       ((tg.right - tg.left) * 2 > scr.right - scr.left && (tg.bottom - tg.top) * 2 > scr.bottom - scr.top)) {
+        // a big target (a whole window): beside it is off the window or the screen. Under its title bar, the tail
+        // at the title; if the title is not in view - inside, top right, without a tail
+        int ttp = 0;
+        if(!it.hasAbs && !it.hasRel && PlaceUnderTitle(it.target, scr, bw, bh, bx, by, ttp)) {
+            TipSetSide(it.tip, 2, ttp);
+            x = bx - T;
+            y = by - T;
+            return;
+        }
+        best = 4;  // tg: for a whole window - its visible part (HlStep)
         bx = max((int)tg.left + T, (int)tg.right - bw - 40);
-        by = max((int)scr.top, (int)tg.top) + 70;
+        by = max((int)scr.top, (int)tg.top) + (IsWholeWindow(it) ? 30 : 70);
         if(bx + bw > scr.right - T) bx = scr.right - bw - T;
-        int tp0 = max(10, min(bw - 40, bw - 10));
-        TipSetSide(it.tip, best, tp0);
+        if(bx < scr.left + T) bx = scr.left + T;
+        if(by + bh > scr.bottom - T) by = scr.bottom - bh - T;
+        TipSetSide(it.tip, best, 0);
         x = bx - T;
         y = by - T;
         return;
@@ -702,9 +798,20 @@ static bool HlStep(HlItem& it, DWORD now) {
     } else
         GetWindowRect(it.target, &r);
     if(!it.hasAbs && !FitsInAncestors(it.hasRel ? it.target : GetParent(it.target), r)) {
-        // outside the visible part of the form: neither frame nor note (it would float over other windows)
+        // outside the visible part of the form: neither frame nor note (it would float over other windows).
+        // A whole window partly in view (pushed under the toolbars, aside, below the MDI area): no frame, but
+        // the note stays - under the title bar if that is in view, else without a tail in the visible part
         for(int i = 0; i < 4; i++) ShowWindow(it.strips[i], SW_HIDE);
-        if(it.tip) ShowWindow(it.tip, SW_HIDE);
+        RECT vp;
+        if(it.tip && IsWholeWindow(it) && VisiblePart(GetParent(it.target), r, vp) && vp.right - vp.left >= 60 &&
+           vp.bottom - vp.top >= 30) {
+            int x, y;
+            PlaceTip(it, vp, x, y);
+            BYTE ta = (BYTE)(t < 250 ? 255 * t / 250 : alpha);
+            if(LayeredFn()) LayeredFn()(it.tip, 0, ta, LWA_ALPHA);
+            SetWindowPos(it.tip, HWND_TOP, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        } else if(it.tip)
+            ShowWindow(it.tip, SW_HIDE);
         return true;
     }
     int d = st.thick + 1 + grow;
