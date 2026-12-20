@@ -214,7 +214,53 @@ struct McpCtrl {
     HWND wnd;
     CControlID* ctl;
     CString cls, title, name, formula, layer;
+    CString label;  // the caption the user sees next to a field (a separate Static: «Страна регистрации:»)
 };
+
+// A field that takes a value (not a caption, button or tab strip): it may have a caption beside it.
+static bool IsValueField(const McpCtrl& m) {
+    return m.wnd && m.cls != "Static" && m.cls != "Button" && m.cls.Left(4) != "Afx:" && m.cls != "SysTabControl32";
+}
+
+// The caption of each field: the nearest Static of the same layer to the left on the same line, else right above it.
+// Window rects are known for hidden controls too (another tab), so a field on a closed tab gets its caption as well.
+static void Labels(std::vector<McpCtrl>& v) {
+    for(size_t i = 0; i < v.size(); i++) {
+        McpCtrl& f = v[i];
+        if(!IsValueField(f)) continue;
+        RECT fr;
+        if(!GetWindowRect(f.wnd, &fr)) continue;
+        int best = -1, bestD = 1 << 30;
+        for(size_t j = 0; j < v.size(); j++) {
+            const McpCtrl& t = v[j];
+            if(t.cls != "Static" || !t.wnd || t.layer != f.layer) continue;
+            CString txt = t.title;
+            txt.TrimLeft();
+            txt.TrimRight();
+            if(txt.IsEmpty()) continue;
+            RECT tr;
+            if(!GetWindowRect(t.wnd, &tr)) continue;
+            int d = -1;
+            int cy = (fr.top + fr.bottom) / 2, ty = (tr.top + tr.bottom) / 2;
+            if(tr.right <= fr.left + 6 && fr.left - tr.right <= 400 && abs(cy - ty) <= (fr.bottom - fr.top) / 2 + 4)
+                d = fr.left - tr.right;  // to the left, on the same line
+            else if(tr.bottom <= fr.top + 3 && fr.top - tr.bottom <= 22 && tr.left < fr.right && tr.right > fr.left)
+                d = 1000 + fr.top - tr.bottom;  // right above
+            if(d >= 0 && d < bestD) {
+                bestD = d;
+                best = (int)j;
+            }
+        }
+        if(best >= 0) {
+            CString txt = v[best].title;
+            txt.TrimLeft();
+            txt.TrimRight();
+            txt.TrimRight(":");
+            txt.TrimRight();
+            f.label = txt;
+        }
+    }
+}
 
 static void Controls(const McpForm& f, std::vector<McpCtrl>& out) {
     CGetDoc7* d = Doc7(f);
@@ -236,6 +282,7 @@ static void Controls(const McpForm& f, std::vector<McpCtrl>& out) {
         if(m.title.IsEmpty() && m.wnd && m.cls == "Button") m.title = TextOf(m.wnd);
         out.push_back(m);
     }
+    Labels(out);
 }
 
 static CString Kind(const McpCtrl& m) {
@@ -268,6 +315,7 @@ JVal McpFormControls(const McpForm& f, bool withValues) {
         o.set("kind", JVal::string(U(m.wnd ? Kind(m) : CString("нет окна"))));
         if(!m.name.IsEmpty()) o.set("name", JVal::string(U(m.name)));
         if(!m.title.IsEmpty()) o.set("title", JVal::string(U(m.title)));
+        if(!m.label.IsEmpty()) o.set("label", JVal::string(U(m.label)));  // what the user reads next to the field
         if(!m.formula.IsEmpty()) o.set("formula", JVal::string(U(m.formula)));
         if(!m.layer.IsEmpty()) o.set("layer", JVal::string(U(m.layer)));
         if(m.wnd) {
@@ -1017,13 +1065,19 @@ static const McpCtrl* FindControl(const std::vector<McpCtrl>& v, const std::stri
     CString want = Fold(Utf8ToCp1251(button).c_str());
     UINT wantId = (UINT)atoi(button.c_str());
     const McpCtrl* hit = NULL;
-    for(int pass = 0; pass < 4 && !hit; pass++) {
+    CString wantNoColon = want;
+    wantNoColon.TrimRight();
+    wantNoColon.TrimRight(":");
+    // the caption beside a field (label) leads to the field itself, not to the caption: the user named the field
+    for(int pass = 0; pass < 6 && !hit; pass++) {
         for(size_t i = 0; i < v.size() && !hit; i++) {
             const McpCtrl& m = v[i];
             if(pass == 0 && wantId && m.id == wantId) hit = &m;
             if(pass == 1 && !m.name.IsEmpty() && Fold(m.name) == want) hit = &m;
-            if(pass == 2 && !m.title.IsEmpty() && Fold(m.title) == want) hit = &m;
-            if(pass == 3 && want.GetLength() >= 4 && !m.title.IsEmpty() && Fold(m.title).Find(want) >= 0) hit = &m;  // a part of the caption
+            if(pass == 2 && !m.label.IsEmpty() && Fold(m.label) == wantNoColon) hit = &m;
+            if(pass == 3 && !m.title.IsEmpty() && Fold(m.title) == want) hit = &m;
+            if(pass == 4 && want.GetLength() >= 4 && !m.label.IsEmpty() && Fold(m.label).Find(wantNoColon) >= 0) hit = &m;
+            if(pass == 5 && want.GetLength() >= 4 && !m.title.IsEmpty() && Fold(m.title).Find(want) >= 0) hit = &m;  // a part of the caption
         }
     }
     return hit;
@@ -1116,9 +1170,7 @@ static bool SelectTabIdx(const McpForm& f, HWND tab, const std::vector<McpTab>& 
         if(!noteOnTab) g_say.erase();
         hl = McpFlashRect(tab, r, MCP_HL_ACTION, 1800);
         if(!noteOnTab) g_say = keep;
-        POINT p = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
-        ClientToScreen(tab, &p);
-        SetCursorPos(p.x, p.y);
+        // the user's mouse stays where it is: the frame shows the tab, TCM_SETCURFOCUS switches it
         McpHighlightWait(450);  // the frame closes in on the label before the switch
     }
     // without TCS_BUTTONS this also selects the tab and notifies the form (TCN_SELCHANGING/TCN_SELCHANGE):

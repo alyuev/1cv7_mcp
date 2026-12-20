@@ -326,16 +326,20 @@ static void PutTable(const std::vector<CString>& lines) {
     CString rtf = "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}\\fs18 ";
     for(i = 0; i < rows.size(); i++) {
         rtf += "\\trowd\\trgaph70\\trleft0";
-        // a row with a cross (U+2718, U+274C) is a failed one: pale pink, like the header is grey
-        bool bad = false;
-        for(k = 0; i > 0 && k < rows[i].size(); k++)
+        // a row with a cross (U+2718, U+274C) is a failed one: pale pink, like the header is grey;
+        // a row with a warning sign (U+26A0) is right but not quite (e.g. more steps than asked): pale yellow
+        bool bad = false, warn = false;
+        for(k = 0; i > 0 && k < rows[i].size(); k++) {
             if(rows[i][k].Find("\xE2\x9C\x98") >= 0 || rows[i][k].Find("\xE2\x9D\x8C") >= 0) bad = true;
+            if(rows[i][k].Find("\xE2\x9A\xA0") >= 0) warn = true;
+        }
         int x = 0;
         for(k = 0; k < nc; k++) {
             x += 140 + (w[k] > 50 ? 50 : w[k]) * 105;
             CString cx;
             cx.Format("\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10%s\\cellx%d",
-                      i == 0 ? "\\clshdng10000\\clcfpat2\\clcbpat2" : bad ? "\\clshdng10000\\clcfpat3\\clcbpat3" : "", x);
+                      i == 0 ? "\\clshdng10000\\clcfpat2\\clcbpat2" : bad ? "\\clshdng10000\\clcfpat3\\clcbpat3"
+                      : warn ? "\\clshdng10000\\clcfpat4\\clcbpat4" : "", x);
             rtf += cx;
         }
         for(k = 0; k < nc; k++) {
@@ -350,7 +354,7 @@ static void PutTable(const std::vector<CString>& lines) {
     rtf += "\\pard}";
     // colour 2 of the header: a colour table
     rtf.Replace("{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}",
-                "{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}{\\colortbl;\\red20\\green20\\blue20;\\red232\\green232\\blue240;\\red255\\green222\\blue228;}");
+                "{\\fonttbl{\\f0\\fswiss\\fcharset204 Tahoma;}}{\\colortbl;\\red20\\green20\\blue20;\\red232\\green232\\blue240;\\red255\\green222\\blue228;\\red255\\green243\\blue196;}");
     LONG a = HistEnd();
     CHARRANGE cr = {a, a};
     SendMessage(g_hist, EM_EXSETSEL, 0, (LPARAM)&cr);
@@ -576,25 +580,30 @@ static void DeleteOldDialogs() {
     FindClose(h);
 }
 
-static CString DialogTitle(const CString& path, const CString& name) {  // "03.12 17:03 - the first question"
+// "03.12 17:03 - the first question", or "03.12 17:03 - <title>" when the dialog has a "title" record (written by
+// the test runner after the first answer: the dialog list shows the test; the record is never sent to the model)
+static CString DialogTitle(const CString& path, const CString& name) {
     CString t;
     if(name.GetLength() >= 15) t = name.Mid(8, 2) + "." + name.Mid(5, 2) + " " + name.Mid(11, 2) + ":" + name.Mid(13, 2);
     FILE* f = fopen(path, "rb");
     if(f) {
         char buf[8192];
+        CString first, named;
         while(fgets(buf, sizeof(buf), f)) {
             JVal v;
             std::string e;
-            if(JVal::parse(buf, v, e) && v.get("k").asStr() == "ask") {
+            if(!JVal::parse(buf, v, e)) continue;
+            std::string k = v.get("k").asStr();
+            if((k == "ask" && first.IsEmpty()) || k == "title") {
                 CString q = Utf8ToCp1251(v.get("t").asStr()).c_str();
                 q.Replace("\r", " ");
                 q.Replace("\n", " ");
                 if(q.GetLength() > 60) q = q.Left(57) + "...";
-                t += " - " + q;
-                break;
+                (k == "title" ? named : first) = q;
             }
         }
         fclose(f);
+        if(!named.IsEmpty() || !first.IsEmpty()) t += " - " + (named.IsEmpty() ? first : named);
     }
     return t;
 }
@@ -673,7 +682,9 @@ static void OpenDialog(const CString& path) {
         if(JVal::parse(all.substr(p, e - p), v, err)) {
             std::string k = v.get("k").asStr();
             CString h = v.get("h").asStr().c_str(), t = v.get("t").asStr().c_str();
-            if(k == "ch") {
+            if(k == "title") {
+                // the dialog's name in the list only (DialogTitle)
+            } else if(k == "ch") {
                 pend.clear();
                 CString rest = t;
                 while(!rest.IsEmpty()) {
