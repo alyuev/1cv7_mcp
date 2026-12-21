@@ -6,6 +6,6 @@
 
 #define MCP_VERSION "1.5.9"
 #define MCP_VERSION_FULL "1.5.9.0"
-#define MCP_VERSION_RC 1, 5, 7, 0
+#define MCP_VERSION_RC 1, 5, 9, 0
 
 #endif
