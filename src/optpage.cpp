@@ -522,6 +522,36 @@ class CMcpOptPage : public IPropertyPage {
             if(link != cur2) SetDlgItemTextA(m_hwnd, IDC_B_LINK, link);
             GetDlgItemTextA(m_hwnd, IDC_B_REG, cur2, sizeof(cur2));
             if(reg != cur2) SetDlgItemTextA(m_hwnd, IDC_B_REG, reg);
+            {   // the AI model of the broker, right of the link line; the link line is narrowed while it is shown
+                CString model = McpBrokerLinkState() == 1 ? McpBrokerModel() : CString();
+                if(!model.IsEmpty()) model = CString(McpTr("\xC8\xC8: ", "AI: ", "\xD8\xB2: ")) + model;
+                GetDlgItemTextA(m_hwnd, IDC_B_MODEL, cur2, sizeof(cur2));
+                if(model != cur2) {
+                    SetDlgItemTextA(m_hwnd, IDC_B_MODEL, model);
+                    HWND hm = GetDlgItem(m_hwnd, IDC_B_MODEL), hl = GetDlgItem(m_hwnd, IDC_B_LINK);
+                    RECT rm, rl;
+                    GetWindowRect(hm, &rm);
+                    GetWindowRect(hl, &rl);
+                    MapWindowPoints(NULL, m_hwnd, (POINT*)&rm, 2);
+                    MapWindowPoints(NULL, m_hwnd, (POINT*)&rl, 2);
+                    int right = model.IsEmpty() ? rm.right : rm.left - 4;
+                    if(!model.IsEmpty()) {  // the model text takes only the width it needs
+                        HDC dc = GetDC(hm);
+                        HGDIOBJ of = SelectObject(dc, (HGDIOBJ)SendMessage(hm, WM_GETFONT, 0, 0));
+                        SIZE sz;
+                        GetTextExtentPoint32A(dc, model, model.GetLength(), &sz);
+                        SelectObject(dc, of);
+                        ReleaseDC(hm, dc);
+                        int w = sz.cx + 2, maxw = rm.right - rm.left;
+                        if(w < maxw) right = rm.right - w - 6;
+                    }
+                    SetWindowPos(hl, NULL, 0, 0, right - rl.left, rl.bottom - rl.top, SWP_NOMOVE | SWP_NOZORDER);
+                    ShowWindow(hm, model.IsEmpty() ? SW_HIDE : SW_SHOW);
+                    SetTipText(IDC_B_MODEL, model.IsEmpty() ? CString("-") : CString(McpTr(
+                        "\xCC\xEE\xE4\xE5\xEB\xFC \xC8\xC8, \xEA\xEE\xF2\xEE\xF0\xE0\xFF \xF1\xE5\xE9\xF7\xE0\xF1 \xEE\xF2\xE2\xE5\xF7\xE0\xE5\xF2 \xE2 \xFD\xF2\xEE\xE9 \xE1\xE0\xE7\xE5: ",
+                        "AI model that answers in this base now: ", "AI model: ")) + model.Mid(4));
+                }
+            }
             static const COLORREF linkC[] = {DOT_OFF, DOT_OK, DOT_WARN};
             static const COLORREF regC[] = {DOT_OFF, DOT_OK, DOT_WARN, DOT_BAD};
             int ls = McpBrokerLinkState(), rs = McpBrokerRegState();
@@ -653,6 +683,7 @@ class CMcpOptPage : public IPropertyPage {
         SetDlgItemTextA(m_hwnd, IDC_B_NEWKEY, "");  // caption and tooltip are set by UpdateStatus from the state
         if(!tip) return;
         AddTip(tip, IDC_STATUS, "-");
+        AddTip(tip, IDC_B_MODEL, "-");
         AddTip(tip, IDC_DOT_SERVER, "-");
         SendMessageA(tip, TTM_SETMAXTIPWIDTH, 0, 320);
         SendMessageA(tip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 15000);

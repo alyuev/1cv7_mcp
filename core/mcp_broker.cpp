@@ -4,6 +4,8 @@
 #include "json.h"
 #include <wininet.h>
 #include <process.h>
+#include <ctype.h>
+#include <stdlib.h>
 
 #pragma comment(lib, "wininet.lib")
 
@@ -168,6 +170,22 @@ std::string McpBroker::BaseName() {
     return n;
 }
 
+std::string McpBroker::Model() {
+    EnterCriticalSection(&m_cs);
+    std::string n = m_model;
+    LeaveCriticalSection(&m_cs);
+    return n;
+}
+
+void McpBroker::TakeModel(const std::string& json) {
+    JVal v;
+    std::string pe;
+    if(!JVal::parse(json, v, pe) || !v.isObj() || !v.get("model").isStr()) return;
+    EnterCriticalSection(&m_cs);
+    m_model = v.get("model").asStr();
+    LeaveCriticalSection(&m_cs);
+}
+
 std::string McpBroker::StateText() {
     EnterCriticalSection(&m_cs);
     std::string err = m_err, name = m_name;
@@ -212,6 +230,25 @@ int McpBroker::Http(const char* verb, const std::string& path, const std::string
         DWORD st = 0, sl = sizeof(st);
         HttpQueryInfoA(req, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &st, &sl, NULL);
         status = (int)st;
+        {   // X-Agent-Model: who answers the AI window of this base (percent-encoded UTF-8), for the options page
+            char hv[512] = "X-Agent-Model";
+            DWORD hl = sizeof(hv) - 1;
+            if(HttpQueryInfoA(req, HTTP_QUERY_CUSTOM, hv, &hl, NULL)) {
+                hv[hl] = 0;
+                std::string m;
+                for(const char* p = hv; *p; p++) {
+                    if(*p == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2])) {
+                        char x[3] = {p[1], p[2], 0};
+                        m += (char)strtol(x, NULL, 16);
+                        p += 2;
+                    } else
+                        m += *p;
+                }
+                EnterCriticalSection(&m_cs);
+                m_model = m;
+                LeaveCriticalSection(&m_cs);
+            }
+        }
         char buf[8192];
         DWORD n = 0;
         while(InternetReadFile(req, buf, sizeof(buf), &n) && n > 0) resp.append(buf, n);
@@ -260,6 +297,7 @@ bool McpBroker::Ask(const std::string& text, const std::string& user, std::strin
         if(JVal::parse(screenJson, sv, se) && sv.isObj()) r.set("screen", sv);
     }
     int st = Http("POST", "/agent/ask", r.dump(), resp, err, 20000);
+    if(st == 200) TakeModel(resp);
     if(st != 200 && st) {
         char b[32];
         sprintf(b, "HTTP %d", st);
@@ -336,6 +374,7 @@ void McpBroker::Run() {
             JVal::parse(resp, v, pe);
             EnterCriticalSection(&m_cs);
             m_name = v.get("name").asStr();
+            if(v.get("model").isStr()) m_model = v.get("model").asStr();
             m_owner = v.get("folder").asStr();
             m_err.erase();
             LeaveCriticalSection(&m_cs);
@@ -350,6 +389,7 @@ void McpBroker::Run() {
         if(st == 204) { InterlockedExchange(&m_state, MCPB_ONLINE); wait = 0; continue; }
         if(st == 200) {
             InterlockedExchange(&m_state, MCPB_ONLINE);
+            TakeModel(resp);
             BrokerCall* c = new BrokerCall;
             c->self = this;
             c->server = m_server;

@@ -1857,6 +1857,11 @@ CString McpNetErrorText(const std::string& e) {
     return NetErrorText(e);
 }
 
+CString McpBrokerModel() {
+    if(!g_broker || !g_broker->IsRunning()) return CString();
+    return Utf8ToCp1251(g_broker->Model()).c_str();
+}
+
 CString McpBrokerLinkText() {
     McpBrokerSettings b;
     McpLoadBroker(b);

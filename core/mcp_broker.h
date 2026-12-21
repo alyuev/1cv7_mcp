@@ -51,6 +51,8 @@ class McpBroker {
     McpBrokerState State() const { return (McpBrokerState)m_state; }
     std::string StateText();  // UTF-8, Russian, for the options page
     std::string BaseName();   // the name the broker gave the base
+    std::string Model();      // the AI model (LLM) the broker answers with for this base, "" = not told
+    void TakeModel(const std::string& json);  // "model" of a broker answer, if there is one
     long Calls() const { return m_calls; }
 
     // Two separate things for the user: is there a link to the broker, and did the admin approve the base.
@@ -94,7 +96,7 @@ class McpBroker {
     std::string m_owner;  // GetTickCount() of the last HTTP answer, 0 = none
     void* m_inet;   // HINTERNET
     CRITICAL_SECTION m_cs;
-    std::string m_err, m_name;
+    std::string m_err, m_name, m_model;
     // parsed url
     std::string m_host;
     int m_port;

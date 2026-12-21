@@ -76,6 +76,7 @@ void McpBrokerStop();
 CString McpBrokerStatus();
 long McpBrokerCalls();
 CString McpBrokerBaseTitle();  // the base ID the broker gave (else the one in the ini)
+CString McpBrokerModel();     // the AI model the broker answers with ("" = not known)
 CString McpBrokerLinkText();  // "Связь с брокером: ..."
 CString McpBrokerRegText();
 int McpBrokerLinkState();  // 0 off, 1 ok, 2 no link

@@ -88,6 +88,7 @@ BEGIN
     PUSHBUTTON      "Перерегистрировать",IDC_B_NEWKEY,170,218,80,14
     CONTROL         "",IDC_DOT_LINK,"Static",SS_OWNERDRAW,10,236,8,8
     LTEXT           "",IDC_B_LINK,22,236,232,10
+    RTEXT           "",IDC_B_MODEL,150,236,104,10,SS_NOTIFY | NOT WS_VISIBLE
     CONTROL         "",IDC_DOT_REG,"Static",SS_OWNERDRAW,10,248,8,8
     LTEXT           "",IDC_B_REG,22,248,232,10
     LTEXT           "",IDC_INIPATH,6,266,252,18
